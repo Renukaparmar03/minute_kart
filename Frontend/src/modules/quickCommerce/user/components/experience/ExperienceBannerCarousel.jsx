@@ -191,7 +191,7 @@ const ExperienceBannerCarousel = ({ section, items, fullWidth = false, slideGap 
               key={idx}
               className={cn(
                 "relative shrink-0 flex items-center justify-center box-border",
-                fullWidth ? "aspect-[2.1/1] md:h-[190px] rounded-none px-0 bg-slate-100 overflow-hidden" : "aspect-[2.1/1] md:h-[190px] bg-transparent"
+                fullWidth ? "aspect-[2.1/1] md:h-[190px] rounded-none px-0 bg-slate-100 dark:bg-neutral-800 overflow-hidden" : "aspect-[2.1/1] md:h-[190px] bg-transparent"
               )}
               style={{
                 width: fullWidth ? `${stepPercent}%` : "100%",
@@ -245,7 +245,7 @@ const ExperienceBannerCarousel = ({ section, items, fullWidth = false, slideGap 
               ) : (
                 <div
                   className={cn(
-                    "relative w-full h-full overflow-hidden rounded-[14px] bg-slate-100/50 shadow-sm",
+                    "relative w-full h-full overflow-hidden rounded-[14px] bg-slate-100/50 dark:bg-neutral-800/50 shadow-sm",
                     hasLink && "cursor-pointer active:scale-[0.99] transition-all"
                   )}
                   onClick={() => handleBannerClick(banner)}

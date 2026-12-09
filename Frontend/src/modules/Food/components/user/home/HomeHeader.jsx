@@ -394,11 +394,22 @@ export default function HomeHeader({
 
   return (
     <motion.div
-      className={`relative transition-all duration-400 ${isFood
+      className={cn(
+        "relative transition-all duration-400",
+        isFood
           ? "rounded-b-[36px] min-h-[345px] overflow-hidden"
-          : "rounded-b-none min-h-0 overflow-visible pb-1"
-        }`}
-      style={{ background: isFood && slides.length > 0 ? "#121212" : theme.topBg, color: theme.text }}
+          : "rounded-b-none min-h-0 overflow-visible pb-1",
+        activeTab === "quick" && "bg-white dark:bg-neutral-900 text-[#1f2937] dark:text-white"
+      )}
+      style={{
+        background:
+          activeTab === "quick"
+            ? undefined
+            : isFood && slides.length > 0
+              ? "#121212"
+              : theme.topBg,
+        color: activeTab === "quick" ? undefined : theme.text,
+      }}
     >
       {isFood && slides.length > 0 && (
         <div className="absolute inset-x-0 top-0 bottom-0 z-[5] flex justify-center overflow-hidden pointer-events-none">
@@ -507,12 +518,12 @@ export default function HomeHeader({
             })()}
             <div className="flex min-w-0 flex-col">
               <div className="flex items-center gap-[3px]">
-                <span className={cn("truncate text-[14.5px] font-extrabold tracking-[-0.3px]", activeTab === "quick" ? "text-slate-800" : "text-white")}>
+                <span className={cn("truncate text-[14.5px] font-extrabold tracking-[-0.3px]", activeTab === "quick" ? "text-slate-800 dark:text-white" : "text-white")}>
                   {displayLabel}
                 </span>
-                <ChevronDown className={cn("h-[14px] w-[14px] shrink-0 opacity-85", activeTab === "quick" ? "text-slate-800" : "text-white")} strokeWidth={3} />
+                <ChevronDown className={cn("h-[14px] w-[14px] shrink-0 opacity-85", activeTab === "quick" ? "text-slate-800 dark:text-white" : "text-white")} strokeWidth={3} />
               </div>
-              <span className={cn("truncate font-medium max-w-[140px] sm:max-w-[180px]", activeTab === "quick" ? "text-[8.5px] text-slate-400" : "text-[10px] text-white/75")}>
+              <span className={cn("truncate font-medium max-w-[140px] sm:max-w-[180px]", activeTab === "quick" ? "text-[8.5px] text-slate-400 dark:text-neutral-400" : "text-[10px] text-white/75")}>
                 {locationSubtitleText}
               </span>
             </div>
@@ -527,10 +538,10 @@ export default function HomeHeader({
                   {/* Wallet Icon in place of Notification */}
                   <Link
                     to={walletPath}
-                    className="h-[38px] w-[38px] rounded-full bg-white border border-gray-200 flex items-center justify-center shadow-[0_4px_12px_rgba(0,0,0,0.08)]"
+                    className="h-[38px] w-[38px] rounded-full bg-white dark:bg-neutral-800 border border-gray-200 dark:border-neutral-700 flex items-center justify-center shadow-[0_4px_12px_rgba(0,0,0,0.08)]"
                     aria-label="Open wallet"
                   >
-                    <img src={geminiWalletImage} alt="Wallet" className="h-[24px] w-[24px] object-contain" />
+                    <img src={geminiWalletImage} alt="Wallet" className="h-[24px] w-[24px] object-contain dark:invert dark:brightness-90" />
                   </Link>
 
                   {/* Notification Icon in place of Profile */}
@@ -538,41 +549,41 @@ export default function HomeHeader({
                     <PopoverTrigger asChild>
                       <button
                         type="button"
-                        className="relative h-[38px] w-[38px] rounded-full bg-white/95 border border-white/60 flex items-center justify-center shadow-[0_4px_12px_rgba(0,0,0,0.08)]"
+                        className="relative h-[38px] w-[38px] rounded-full bg-white/95 dark:bg-neutral-800 border border-white/60 dark:border-neutral-700 flex items-center justify-center shadow-[0_4px_12px_rgba(0,0,0,0.08)]"
                       >
-                        <Bell className="h-[18px] w-[18px] text-[#282c3f]" />
+                        <Bell className="h-[18px] w-[18px] text-[#282c3f] dark:text-white" />
                         {unreadCount > 0 && (
-                          <span className="absolute top-1.5 right-1.5 h-2.5 w-2.5 rounded-full bg-yellow-400 border border-white" />
+                          <span className="absolute top-1.5 right-1.5 h-2.5 w-2.5 rounded-full bg-yellow-400 border border-white dark:border-neutral-800" />
                         )}
                       </button>
                     </PopoverTrigger>
-                    <PopoverContent className="w-80 p-0 overflow-hidden border-none shadow-2xl rounded-2xl mt-2" align="end">
-                      <div className="bg-white">
-                        <div className="p-4 border-b border-gray-100 flex items-center justify-between bg-gray-50/50">
-                          <h3 className="font-bold text-gray-900 flex items-center gap-2">
+                    <PopoverContent className="w-80 p-0 overflow-hidden border border-transparent dark:border-neutral-800 shadow-2xl rounded-2xl mt-2" align="end">
+                      <div className="bg-white dark:bg-neutral-900">
+                        <div className="p-4 border-b border-gray-100 dark:border-neutral-800 flex items-center justify-between bg-gray-50/50 dark:bg-neutral-900">
+                          <h3 className="font-bold text-gray-900 dark:text-white flex items-center gap-2">
                             Notifications
                             {unreadCount > 0 && (
-                              <Badge variant="secondary" className="bg-red-100 text-red-600 border-none text-[10px] h-4">
+                              <Badge variant="secondary" className="bg-red-100 dark:bg-red-950/60 text-red-600 dark:text-red-400 border-none text-[10px] h-4">
                                 {unreadCount} New
                               </Badge>
                             )}
                           </h3>
-                          <Link to="/food/user/notifications" className="text-xs font-bold text-red-600">
+                          <Link to="/food/user/notifications" className="text-xs font-bold text-red-600 dark:text-red-400">
                             {mergedNotifications.length > 0 ? "View All" : ""}
                           </Link>
                         </div>
                         <div className="max-h-96 overflow-y-auto">
                           {mergedNotifications.length > 0 ? (
                             mergedNotifications.slice(0, 5).map((item, index) => (
-                              <div key={item.id || `notif-${index}`} className="p-4 flex items-start gap-3 border-b border-gray-50 last:border-0">
-                                <div className="mt-1 p-2 rounded-full bg-red-100/50 text-red-600">
+                              <div key={item.id || `notif-${index}`} className="p-4 flex items-start gap-3 border-b border-gray-50 dark:border-neutral-800 last:border-0">
+                                <div className="mt-1 p-2 rounded-full bg-red-100/50 dark:bg-red-950/50 text-red-600 dark:text-red-400">
                                   <Bell className="h-4 w-4" />
                                 </div>
                                 <div className="flex-1 min-w-0">
                                   <div className="flex items-center justify-between gap-2 mb-0.5">
-                                    <span className="text-sm font-bold text-gray-900 truncate">{item.title}</span>
+                                    <span className="text-sm font-bold text-gray-900 dark:text-white truncate">{item.title}</span>
                                     <div className="flex items-center gap-1">
-                                      <span className="text-[10px] text-gray-400 whitespace-nowrap">{item.time}</span>
+                                      <span className="text-[10px] text-gray-400 dark:text-neutral-400 whitespace-nowrap">{item.time}</span>
                                       <button
                                         type="button"
                                         onClick={(event) => {
@@ -580,20 +591,20 @@ export default function HomeHeader({
                                           event.stopPropagation();
                                           removeNotification(item.id, item.source);
                                         }}
-                                        className="rounded-full p-1 text-gray-400 hover:text-red-500 hover:bg-red-50 transition-colors"
+                                        className="rounded-full p-1 text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors"
                                       >
                                         <X className="h-3.5 w-3.5" />
                                       </button>
                                     </div>
                                   </div>
-                                  <p className="text-xs text-gray-500 line-clamp-2 leading-relaxed">{item.message}</p>
+                                  <p className="text-xs text-gray-500 dark:text-neutral-400 line-clamp-2 leading-relaxed">{item.message}</p>
                                 </div>
                               </div>
                             ))
                           ) : (
                             <div className="p-8 text-center flex flex-col items-center gap-2">
-                              <BellOff className="h-10 w-10 text-gray-200" />
-                              <p className="text-xs text-gray-400 font-medium">All caught up!</p>
+                              <BellOff className="h-10 w-10 text-gray-200 dark:text-neutral-700" />
+                              <p className="text-xs text-gray-400 dark:text-neutral-400 font-medium">All caught up!</p>
                             </div>
                           )}
                         </div>

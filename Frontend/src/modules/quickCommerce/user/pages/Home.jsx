@@ -714,7 +714,7 @@ const Home = ({ embedded = false, onThemeChange, embeddedHeaderColor = null }) =
       <div
         className={cn(
           "bg-white dark:bg-background",
-          embedded ? "min-h-0 bg-white dark:bg-card pt-0" : "min-h-screen pt-[176px] md:pt-[210px]",
+          embedded ? "min-h-0 bg-white dark:bg-neutral-900 pt-0" : "min-h-screen pt-[176px] md:pt-[210px]",
         )}>
       {/* Top Dynamic Gradient Section */}
       <div
@@ -743,10 +743,10 @@ const Home = ({ embedded = false, onThemeChange, embeddedHeaderColor = null }) =
         <div className={cn("pt-0", embedded && "pt-0")}>
           {/* Hero Banners (mobile): admin-configured or static fallback */}
           <>
-            <div className={cn("block md:hidden bg-white pb-1.5", embedded ? "-mt-[1px]" : "mt-0")}>
+            <div className={cn("block md:hidden bg-white dark:bg-neutral-900 pb-1.5", embedded ? "-mt-[1px]" : "mt-0")}>
               <div>
                 <div
-                  className="relative w-full overflow-hidden bg-white">
+                  className="relative w-full overflow-hidden bg-white dark:bg-neutral-900">
                   {isBannersLoading ? (
                     <div className="w-full h-[190px] bg-slate-200/60 dark:bg-slate-800/60 animate-pulse" />
                   ) : hasHeroBanners ? (
@@ -765,7 +765,7 @@ const Home = ({ embedded = false, onThemeChange, embeddedHeaderColor = null }) =
                       onClick={() => navigate(getQuickCategoriesPath())}
                       whileTap={{ scale: 0.97 }}
                       className="w-full cursor-pointer">
-                      <div className="mx-4 rounded-2xl h-[165px] bg-[#E8F5E9] relative overflow-hidden flex items-center shadow-[0_2px_12px_rgba(0,0,0,0.06)]">
+                      <div className="mx-4 rounded-2xl h-[165px] bg-[#E8F5E9] dark:bg-emerald-950/50 dark:border dark:border-emerald-800/40 relative overflow-hidden flex items-center shadow-[0_2px_12px_rgba(0,0,0,0.06)]">
                         {/* Decorative dots pattern */}
                         <div className="absolute inset-0 opacity-[0.06]" style={{ backgroundImage: "radial-gradient(#0c831f 1px, transparent 1px)", backgroundSize: "16px 16px" }} />
                         
@@ -775,13 +775,13 @@ const Home = ({ embedded = false, onThemeChange, embeddedHeaderColor = null }) =
                             <FlashOnIcon sx={{ fontSize: 13 }} />
                             <span className="text-[9px] font-black uppercase tracking-wider">10-15 Mins Delivery</span>
                           </div>
-                          <h4 className="text-[22px] font-[900] text-[#0c831f] tracking-tight leading-tight mt-1">
+                          <h4 className="text-[22px] font-[900] text-[#0c831f] dark:text-emerald-400 tracking-tight leading-tight mt-1">
                             FREE DELIVERY
                           </h4>
-                          <p className="text-[13px] font-bold text-[#1A1A1A]/70 leading-snug">
-                            on orders above <span className="font-black text-[#1A1A1A]">₹299</span>
+                          <p className="text-[13px] font-bold text-[#1A1A1A]/70 dark:text-neutral-300 leading-snug">
+                            on orders above <span className="font-black text-[#1A1A1A] dark:text-white">₹299</span>
                           </p>
-                          <p className="text-[11px] font-bold text-[#1A1A1A]/50 leading-snug">
+                          <p className="text-[11px] font-bold text-[#1A1A1A]/50 dark:text-neutral-400 leading-snug">
                             No coupon code required
                           </p>
                         </div>

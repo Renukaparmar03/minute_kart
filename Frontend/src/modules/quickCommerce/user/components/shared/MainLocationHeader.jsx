@@ -159,7 +159,7 @@ function CircularCategoryItem({
       onClick={onClick}
       className={cn(
         "flex flex-col items-center gap-2 snap-center bg-transparent border-0 select-none outline-none cursor-pointer group shrink-0 pb-1.5 transition-all border-b-2",
-        isActive ? "border-[#0c831f]" : "border-transparent"
+        isActive ? "border-[#0c831f] dark:border-emerald-400" : "border-transparent"
       )}
       style={{ minWidth: "64px" }}
     >
@@ -191,8 +191,8 @@ function CircularCategoryItem({
       {cat.name?.toLowerCase() === "all" ? (
         <div
           className={cn(
-            "w-[52px] h-[52px] sm:w-[62px] sm:h-[62px] rounded-full transition-all bg-white z-10 p-0 transition-transform group-hover:scale-110 flex items-center justify-center",
-            isActive && "ring-2 ring-[#0c831f]/30"
+            "w-[52px] h-[52px] sm:w-[62px] sm:h-[62px] rounded-full transition-all bg-white dark:bg-neutral-800 z-10 p-0 transition-transform group-hover:scale-110 flex items-center justify-center",
+            isActive && "ring-2 ring-[#0c831f]/30 dark:ring-emerald-400/40"
           )}
         >
           <div className="zomato-flip-container">
@@ -200,10 +200,8 @@ function CircularCategoryItem({
               {typeof cat.icon === "function" ||
               (typeof cat.icon === "object" && cat.icon.$$typeof) ? (
                 <cat.icon
-                  sx={{
-                    fontSize: 28,
-                    color: isActive ? "#0c831f" : "#4b5563",
-                  }}
+                  className={isActive ? "text-[#0c831f] dark:text-emerald-400" : "text-gray-600 dark:text-neutral-300"}
+                  sx={{ fontSize: 28 }}
                 />
               ) : (
                 <img
@@ -217,10 +215,8 @@ function CircularCategoryItem({
               {typeof cat.icon === "function" ||
               (typeof cat.icon === "object" && cat.icon.$$typeof) ? (
                 <cat.icon
-                  sx={{
-                    fontSize: 28,
-                    color: isActive ? "#0c831f" : "#4b5563",
-                  }}
+                  className={isActive ? "text-[#0c831f] dark:text-emerald-400" : "text-gray-600 dark:text-neutral-300"}
+                  sx={{ fontSize: 28 }}
                 />
               ) : (
                 <img
@@ -236,16 +232,14 @@ function CircularCategoryItem({
         <div
           className={cn(
             "w-[52px] h-[52px] sm:w-[62px] sm:h-[62px] transition-transform group-hover:scale-110 flex items-center justify-center",
-            isActive && "ring-2 ring-[#0c831f]/30 rounded-full" 
+            isActive && "ring-2 ring-[#0c831f]/30 dark:ring-emerald-400/40 rounded-full" 
           )}
         >
           {typeof cat.icon === "function" ||
             (typeof cat.icon === "object" && cat.icon.$$typeof) ? (
             <cat.icon
-              sx={{
-                fontSize: 28,
-                color: isActive ? "#0c831f" : "#4b5563",
-              }}
+              className={isActive ? "text-[#0c831f] dark:text-emerald-400" : "text-gray-600 dark:text-neutral-300"}
+              sx={{ fontSize: 28 }}
             />
           ) : (
             <img
@@ -260,7 +254,7 @@ function CircularCategoryItem({
         <span
           className={cn(
             "text-xs font-semibold truncate w-full text-center transition-colors",
-            isActive ? "text-[#0c831f]" : "text-gray-600 dark:text-gray-300"
+            isActive ? "text-[#0c831f] dark:text-emerald-400" : "text-gray-600 dark:text-gray-300"
           )}
           style={{ maxWidth: isDropdown ? "60px" : "100%" }}
         >
@@ -268,9 +262,9 @@ function CircularCategoryItem({
         </span>
         {isDropdown && (
           <ChevronDownIcon
+            className={isActive ? "text-[#0c831f] dark:text-emerald-400" : "text-gray-600 dark:text-neutral-300"}
             sx={{
               fontSize: 14,
-              color: isActive ? "#0c831f" : "#4b5563",
               marginLeft: "1px",
               flexShrink: 0,
             }}
@@ -511,13 +505,12 @@ const MainLocationHeader = ({
             borderBottomLeftRadius: headerRoundness,
             borderBottomRightRadius: headerRoundness,
             opacity: bgOpacity,
-            backgroundColor: embedded ? "#ffffff" : undefined,
             backgroundImage: embedded ? "none" : headerGradient,
           }}
           className={cn(
             "px-0 md:px-4 transition-all duration-300",
             embedded
-              ? "backdrop-blur-xl border-b-0 shadow-none"
+              ? "bg-white dark:bg-neutral-900 backdrop-blur-xl border-b-0 shadow-none"
               : "sticky top-0 shadow-[0_4px_20px_rgba(0,0,0,0.15)]",
           )}>
           {/* Subtle Glow Overlay */}
@@ -696,16 +689,16 @@ const MainLocationHeader = ({
                   onClick={handleSearchClick}
                   whileHover={{ scale: 1.01 }}
                   whileTap={{ scale: 0.98 }}
-                  className="flex-1 rounded-[12px] md:rounded-full px-3 h-[44px] shadow-md flex items-center bg-white border border-gray-100 cursor-pointer">
-                  <SearchIcon sx={{ color: "#1f2937", fontSize: 22 }} />
+                  className="flex-1 rounded-[12px] md:rounded-full px-3 h-[44px] shadow-md flex items-center bg-white dark:bg-neutral-800 border border-gray-100 dark:border-neutral-700 cursor-pointer">
+                  <SearchIcon className="text-[#1f2937] dark:text-neutral-300" sx={{ fontSize: 22 }} />
                   <input
                     type="text"
                     placeholder={searchPlaceholder || "Search Products..."}
                     readOnly
-                    className="flex-1 min-w-0 truncate bg-transparent border-none outline-none pl-3 text-slate-800 font-bold placeholder:text-gray-500 text-[15px] cursor-pointer"
+                    className="flex-1 min-w-0 truncate bg-transparent border-none outline-none pl-3 text-slate-800 dark:text-white font-bold placeholder:text-gray-500 dark:placeholder:text-neutral-400 text-[15px] cursor-pointer"
                   />
                   <div className="shrink-0 flex items-center gap-2 pl-2">
-                    <MicIcon sx={{ color: "#1f2937", fontSize: 20 }} />
+                    <MicIcon className="text-[#1f2937] dark:text-neutral-300" sx={{ fontSize: 20 }} />
                   </div>
                 </motion.div>
               </div>
@@ -748,7 +741,7 @@ const MainLocationHeader = ({
                     cat={{
                       name: "More Items",
                       icon: () => (
-                        <svg className="h-6 w-6 text-[#0c831f]" fill="currentColor" viewBox="0 0 24 24">
+                        <svg className="h-6 w-6 text-[#0c831f] dark:text-emerald-400" fill="currentColor" viewBox="0 0 24 24">
                           <circle cx="5" cy="12" r="2.5"/>
                           <circle cx="12" cy="12" r="2.5"/>
                           <circle cx="19" cy="12" r="2.5"/>

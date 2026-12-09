@@ -640,8 +640,8 @@ export default function Home() {
       <div className="md:hidden relative overflow-x-clip z-[100]">
         {!state.isBootstrapped ? (
           <div className="px-4 pt-6 pb-4">
-            <div className="h-10 w-48 bg-slate-100 animate-pulse rounded-xl mb-6" />
-            <div className="h-14 w-full bg-slate-100 animate-pulse rounded-2xl" />
+            <div className="h-10 w-48 bg-slate-100 dark:bg-neutral-800 animate-pulse rounded-xl mb-6" />
+            <div className="h-14 w-full bg-slate-100 dark:bg-neutral-800 animate-pulse rounded-2xl" />
           </div>
         ) : (
           <HomeHeader
@@ -1016,7 +1016,7 @@ export default function Home() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16, ease: "easeOut" }}
-            className="bg-white dark:bg-[#0a0a0a]"
+            className="bg-white dark:bg-neutral-900"
           >
             <QuickLocationProvider>
               <QuickCartProvider>
