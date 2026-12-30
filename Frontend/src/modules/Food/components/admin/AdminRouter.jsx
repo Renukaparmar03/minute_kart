@@ -71,7 +71,6 @@ const DeliverymanBonus = lazy(() => import("@food/pages/admin/delivery-partners/
 const EarningAddon = lazy(() => import("@food/pages/admin/delivery-partners/EarningAddon"));
 const EarningAddonHistory = lazy(() => import("@food/pages/admin/delivery-partners/EarningAddonHistory"));
 const DeliveryEarnings = lazy(() => import("@food/pages/admin/delivery-partners/DeliveryEarnings"));
-// const MixedOrderEligibility = lazy(() => import("@food/pages/admin/MixedOrderEligibility"));
 
 // Disbursement Management
 // Report Management
@@ -291,7 +290,6 @@ export default function AdminRouter() {
             <Route path="delivery-partners/earning-addon" element={<EarningAddon />} />
             <Route path="delivery-partners/earning-addon-history" element={<EarningAddonHistory />} />
             <Route path="delivery-partners/earnings" element={<DeliveryEarnings />} />
-            {/* <Route path="mixed-order-eligibility" element={<MixedOrderEligibility />} /> */}
 
 
 

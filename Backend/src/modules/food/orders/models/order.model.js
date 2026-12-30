@@ -151,7 +151,7 @@ const paymentSchema = new mongoose.Schema(
         refund: {
             status: { 
                 type: String, 
-                enum: ['none', 'pending', 'processed', 'failed'], 
+                enum: ['none', 'pending', 'processing', 'processed', 'failed'], 
                 default: 'none' 
             },
             amount: { type: Number, default: 0 },
@@ -169,6 +169,8 @@ const paymentSchema = new mongoose.Schema(
             requestedAt: { type: Date, default: null },
             requestedByUser: { type: Boolean, default: false },
             reason: { type: String, default: '' },
+            /** Set while a refund call is in flight, so it can never run twice in parallel. */
+            processingAt: { type: Date },
             processedAt: { type: Date }
         }
     },
@@ -214,6 +216,7 @@ const deliveryStateSchema = new mongoose.Schema(
         reachedPickupAt: { type: Date, default: null },
         reachedDropAt: { type: Date, default: null },
         pickedUpAt: { type: Date, default: null },
+        billImageUrl: { type: String, default: '' },
         deliveredAt: { type: Date, default: null }
     },
     { _id: false }

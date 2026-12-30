@@ -17,8 +17,6 @@ const feeSettingsSchema = new mongoose.Schema(
         freeDeliveryThreshold: { type: Number, min: 0 },
         platformFee: { type: Number, min: 0 },
         gstRate: { type: Number, min: 0, max: 100 },
-        mixedOrderDistanceLimit: { type: Number, min: 0, default: 2 },
-        mixedOrderAngleLimit: { type: Number, min: 0, default: 35 },
         isActive: { type: Boolean, default: true, index: true }
     },
     { collection: 'food_fee_settings', timestamps: true }

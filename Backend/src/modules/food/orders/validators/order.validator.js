@@ -50,7 +50,7 @@ const pricingSchema = z.object({
 
 export function validateCalculateOrderDto(body) {
     const schema = z.object({
-        orderType: z.enum(['food', 'quick', 'mixed']).optional(),
+        orderType: z.enum(['food', 'quick']).optional(),
         items: z.array(orderItemSchema).min(1, 'At least one item required'),
         address: addressSchema.optional(),
         restaurantId: z.string().optional(),
@@ -68,30 +68,22 @@ export function validateCalculateOrderDto(body) {
         // Auto-correct orderType if it's missing or inconsistent
         let effectiveType = data.orderType;
         if (!effectiveType) {
-            if (hasFoodItems && hasQuickItems) effectiveType = 'mixed';
-            else if (hasQuickItems) effectiveType = 'quick';
+            if (hasQuickItems) effectiveType = 'quick';
             else effectiveType = 'food';
         }
 
-        if (effectiveType === 'mixed' && (!hasFoodItems || !hasQuickItems)) {
-            ctx.addIssue({
-                code: z.ZodIssueCode.custom,
-                path: ['items'],
-                message: 'Mixed orders must include both food and quick items'
-            });
-        }
         if (effectiveType === 'food' && hasQuickItems) {
             ctx.addIssue({
                 code: z.ZodIssueCode.custom,
                 path: ['items'],
-                message: 'Food orders cannot include quick items. Use mixed order type.'
+                message: 'Food orders cannot include quick items. Please order them separately.'
             });
         }
         if (effectiveType === 'quick' && hasFoodItems) {
             ctx.addIssue({
                 code: z.ZodIssueCode.custom,
                 path: ['items'],
-                message: 'Quick orders cannot include food items. Use mixed order type.'
+                message: 'Quick orders cannot include food items. Please order them separately.'
             });
         }
         if (effectiveType === 'food' && !data.restaurantId) {
@@ -114,7 +106,7 @@ export function validateCalculateOrderDto(body) {
 
 export function validateCreateOrderDto(body) {
     const schema = z.object({
-        orderType: z.enum(['food', 'quick', 'mixed']).optional(),
+        orderType: z.enum(['food', 'quick']).optional(),
         items: z.array(orderItemSchema).min(1, 'At least one item required'),
         address: addressSchema.optional(),
         restaurantId: z.string().optional(),
@@ -139,30 +131,22 @@ export function validateCreateOrderDto(body) {
         // Auto-correct orderType if it's missing or inconsistent
         let effectiveType = data.orderType;
         if (!effectiveType) {
-            if (hasFoodItems && hasQuickItems) effectiveType = 'mixed';
-            else if (hasQuickItems) effectiveType = 'quick';
+            if (hasQuickItems) effectiveType = 'quick';
             else effectiveType = 'food';
         }
 
-        if (effectiveType === 'mixed' && (!hasFoodItems || !hasQuickItems)) {
-            ctx.addIssue({
-                code: z.ZodIssueCode.custom,
-                path: ['items'],
-                message: 'Mixed orders must include both food and quick items'
-            });
-        }
         if (effectiveType === 'food' && hasQuickItems) {
             ctx.addIssue({
                 code: z.ZodIssueCode.custom,
                 path: ['items'],
-                message: 'Food orders cannot include quick items. Use mixed order type.'
+                message: 'Food orders cannot include quick items. Please order them separately.'
             });
         }
         if (effectiveType === 'quick' && hasFoodItems) {
             ctx.addIssue({
                 code: z.ZodIssueCode.custom,
                 path: ['items'],
-                message: 'Quick orders cannot include food items. Use mixed order type.'
+                message: 'Quick orders cannot include food items. Please order them separately.'
             });
         }
         if (effectiveType === 'food' && !data.restaurantId) {

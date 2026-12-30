@@ -6,8 +6,9 @@ import { FoodDeliveryWithdrawal } from "../../food/delivery/models/foodDeliveryW
 import { FoodDeliveryCashDeposit } from "../../food/delivery/models/foodDeliveryCashDeposit.model.js";
 import { FoodDeliveryPartner } from "../../food/delivery/models/deliveryPartner.model.js";
 import { FoodOrder } from "../../food/orders/models/order.model.js";
+import { withPayoutLock } from "../../../core/payments/payoutLock.js";
 import { getBalance, getTransactionsByEntity } from "../../../core/payments/transaction.service.js";
-import { getDeliveryCashLimitSettings } from "../../food/admin/services/admin.service.js";
+import { getDeliveryCashLimitSettings, updateDeliveryWithdrawalStatus } from "../../food/admin/services/admin.service.js";
 import { getDeliveryPartnerWalletEnhanced } from "../../food/delivery/services/deliveryFinance.service.js";
 
 const ACTIVE_ORDER_FILTER = {
@@ -614,12 +615,10 @@ export async function getQuickCommerceRiderCashDetails(riderId, { limit = 50 } =
   }));
 }
 
-export async function settleQuickCommerceRiderCash({
-  riderId,
-  amount,
-  method = "cash",
-  adminId = null,
-} = {}) {
+export const settleQuickCommerceRiderCash = (input = {}) =>
+  withPayoutLock("RIDER_CASH", String(input.riderId || "").trim(), () => recordRiderCashSettlement(input));
+
+async function recordRiderCashSettlement({ riderId, amount, method = "cash", adminId = null }) {
   const normalizedRiderId = String(riderId || "").trim();
   const settleAmount = Math.max(0, Number(amount || 0));
   if (!normalizedRiderId) throw new Error("riderId is required");
@@ -670,44 +669,42 @@ export async function updateQuickCommerceWithdrawalStatus(
   });
 
   if (sellerWithdrawal) {
-    if (!["Pending", "Processing"].includes(String(sellerWithdrawal.status || ""))) {
-      throw new Error(`Withdrawal is already ${sellerWithdrawal.status}`);
-    }
-
-    sellerWithdrawal.status = isApprove ? "Settled" : "Rejected";
-    sellerWithdrawal.adminNote = String(adminNote || "").trim();
-    sellerWithdrawal.reason = isReject
-      ? String(rejectionReason || adminNote || "Rejected by admin").trim()
-      : "";
-    sellerWithdrawal.processedAt = new Date();
-    if (transactionId) sellerWithdrawal.orderId = String(transactionId).trim();
-    await sellerWithdrawal.save();
+    // Conditional update: a request can only be decided once, even on a double click.
+    const updated = await SellerTransaction.findOneAndUpdate(
+      { _id: sellerWithdrawal._id, status: { $in: ["Pending", "Processing"] } },
+      {
+        $set: {
+          status: isApprove ? "Settled" : "Rejected",
+          adminNote: String(adminNote || "").trim(),
+          reason: isReject
+            ? String(rejectionReason || adminNote || "Rejected by admin").trim()
+            : "",
+          processedAt: new Date(),
+          ...(transactionId ? { orderId: String(transactionId).trim() } : {}),
+        },
+      },
+      { new: true },
+    );
+    if (!updated) throw new Error("Withdrawal is already processed");
 
     return {
       ownerType: "SELLER",
-      withdrawal: sellerWithdrawal.toObject(),
+      withdrawal: updated.toObject(),
     };
   }
 
   const deliveryWithdrawal = await FoodDeliveryWithdrawal.findById(withdrawalId);
   if (deliveryWithdrawal) {
-    if (deliveryWithdrawal.status !== "pending") {
-      throw new Error(`Withdrawal is already ${deliveryWithdrawal.status}`);
-    }
-
-    deliveryWithdrawal.status = isApprove ? "approved" : "rejected";
-    deliveryWithdrawal.adminNote = String(adminNote || "").trim();
-    deliveryWithdrawal.rejectionReason = isReject
-      ? String(rejectionReason || adminNote || "Rejected by admin").trim()
-      : "";
-    deliveryWithdrawal.transactionId = String(transactionId || "").trim();
-    deliveryWithdrawal.processedAt = new Date();
-    await deliveryWithdrawal.save();
-
-    return {
-      ownerType: "DELIVERY_PARTNER",
-      withdrawal: deliveryWithdrawal.toObject(),
-    };
+    // Same path as the food admin panel, so the rider's wallet is debited here too.
+    const withdrawal = await updateDeliveryWithdrawalStatus(withdrawalId, {
+      status: isApprove ? "approved" : "rejected",
+      adminNote: String(adminNote || "").trim(),
+      rejectionReason: isReject
+        ? String(rejectionReason || adminNote || "Rejected by admin").trim()
+        : "",
+      transactionId: String(transactionId || "").trim(),
+    });
+    return { ownerType: "DELIVERY_PARTNER", withdrawal };
   }
 
   throw new Error("Withdrawal request not found");

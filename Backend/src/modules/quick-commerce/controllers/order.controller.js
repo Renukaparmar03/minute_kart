@@ -18,15 +18,19 @@ import {
   getRiderEarning as getQuickRiderEarning,
 } from '../admin/services/billing.service.js';
 import { haversineKm } from '../../food/orders/services/order.helpers.js';
+import {
+  cancelOrderAtomically,
+  cancelSellerOrdersForParent,
+  verifyOrderPayment,
+} from '../../food/orders/services/order.service.js';
 import * as foodTransactionService from '../../food/orders/services/foodTransaction.service.js';
+import { evaluateQuickCoupon } from '../services/quickCoupon.service.js';
 import { emitQuickCommerceStatusUpdate } from '../services/quickStatusRealtime.service.js';
 import { notifyOwnerSafely } from '../../../core/notifications/firebase.service.js';
 import {
   createRazorpayOrder,
   getRazorpayKeyId,
   isRazorpayConfigured,
-  verifyPaymentSignature,
-  fetchRazorpayPayment
 } from '../../food/orders/helpers/razorpay.helper.js';
 
 
@@ -291,7 +295,23 @@ export const placeOrder = async (req, res) => {
     }
 
     const subtotal = items.reduce((sum, item) => sum + (item.price * item.quantity), 0);
-    const discount = Math.max(0, Number(req.body?.discountTotal || 0));
+    // The discount is worked out here from the coupon; the client's figure is only compared with it.
+    const couponCode = String(req.body?.couponCode || '').trim();
+    const shownDiscount = Math.max(0, Number(req.body?.discountTotal) || 0);
+    let discount = 0;
+    if (couponCode) {
+      try {
+        discount = (await evaluateQuickCoupon({ code: couponCode, cartTotal: subtotal, lines: items })).discountAmount;
+      } catch (couponError) {
+        return res.status(400).json({ success: false, message: couponError.message });
+      }
+    }
+    if (shownDiscount - discount > 1) {
+      return res.status(400).json({
+        success: false,
+        message: 'Your coupon discount has changed. Please remove the coupon and apply it again.',
+      });
+    }
     const { pricing } = await calculateQuickPricing({
       subtotal,
       discount,
@@ -300,7 +320,7 @@ export const placeOrder = async (req, res) => {
     const deliveryFee = Number(pricing.deliveryFee || 0);
     const deliveryTip = Math.round(Math.max(0, Number(req.body?.deliveryTip) || 0) * 100) / 100;
     const total = Number(pricing.total || 0) + deliveryTip;
-    const orderNumber = `QC${Date.now().toString().slice(-8)}`;
+    const orderNumber = `QC${Date.now().toString().slice(-8)}${String(Math.floor(Math.random() * 1000)).padStart(3, '0')}`;
     const isOnlinePayment = String(req.body?.paymentMode || 'COD').toUpperCase() === 'ONLINE';
     const isWalletPayment = String(req.body?.paymentMode || '').toUpperCase() === 'WALLET';
     if (isWalletPayment && !idQuery.userId) {
@@ -381,6 +401,24 @@ export const placeOrder = async (req, res) => {
     // Calculate rider earning
     const riderEarning = await getQuickRiderEarning(Math.max(0.1, actualDistanceKm));
 
+    // Open the payment first: if the gateway is down nothing has been reserved or created yet.
+    let rzOrder = null;
+    if (isOnlinePayment) {
+      if (!isRazorpayConfigured()) {
+        return res.status(400).json({ success: false, message: 'Online payment is not available right now. Please choose another payment method.' });
+      }
+      const amountPaise = Math.round(total * 100);
+      if (amountPaise < 100) {
+        return res.status(400).json({ success: false, message: 'Amount too low for online payment' });
+      }
+      try {
+        rzOrder = await createRazorpayOrder(amountPaise, 'INR', orderNumber);
+      } catch (err) {
+        logger.error(`Quick Razorpay order creation failed: ${err?.error?.description || err?.message || err}`);
+        return res.status(502).json({ success: false, message: 'Could not start the online payment. Please try again or choose another payment method.' });
+      }
+    }
+
     // Take the stock now (atomically) so the same units can't be ordered twice
     const stockReservation = await reserveQuickStock(items);
     if (!stockReservation.ok) {
@@ -445,6 +483,7 @@ export const placeOrder = async (req, res) => {
         method: paymentMode,
         status: paymentMode === 'razorpay' ? 'created' : paymentMode === 'wallet' ? 'paid' : 'cod_pending',
         amountDue: Math.max(0, total),
+        ...(rzOrder ? { razorpay: { orderId: rzOrder.id } } : {}),
       },
       orderStatus: 'placed',
       riderEarning: riderEarning || 0,
@@ -564,35 +603,9 @@ export const placeOrder = async (req, res) => {
 
     const sellerOrders = sellerOrdersResults;
 
-    let razorpayPayload = null;
-    if (paymentMode === "razorpay" && isRazorpayConfigured()) {
-      try {
-        const amountPaise = Math.round(getOrderPayableAmount(order) * 100);
-        const rzOrder = await createRazorpayOrder(amountPaise, "INR", order.orderId);
-        
-        await QuickOrder.updateOne(
-          { _id: order._id },
-          {
-            $set: {
-              "payment.razorpay": {
-                orderId: rzOrder.id,
-                status: "created"
-              }
-            }
-          }
-        );
-        order.payment.razorpay = { orderId: rzOrder.id, status: "created" };
-
-        razorpayPayload = {
-          key: getRazorpayKeyId(),
-          amount: amountPaise,
-          currency: "INR",
-          orderId: rzOrder.id,
-        };
-      } catch (err) {
-        logger.error(`Quick Razorpay order creation failed: ${err?.message || err}`);
-      }
-    }
+    const razorpayPayload = rzOrder
+      ? { key: getRazorpayKeyId(), amount: rzOrder.amount, currency: rzOrder.currency || 'INR', orderId: rzOrder.id }
+      : null;
 
     await QuickCart.findOneAndUpdate(idQuery, { $set: { items: [] } }, { upsert: false });
 
@@ -601,7 +614,7 @@ export const placeOrder = async (req, res) => {
     }
 
     if (shouldFanOutSellerOrders) {
-      void (async () => {
+      await (async () => {
         try {
           if (!sellerOrders.length) return;
           // Idempotent upsert: protects against retries / duplicate placeOrder submissions.
@@ -842,13 +855,19 @@ export const cancelOrder = async (req, res) => {
       $or: orderIdentityQuery,
     };
 
-    const order = await QuickOrder.findOne(query);
+    let order = await QuickOrder.findOne(query);
 
     if (!order) {
       return res.status(404).json({ success: false, message: 'Order not found' });
     }
 
     const currentStatus = String(order.orderStatus || '').toLowerCase();
+    if (currentStatus === 'picked_up') {
+      return res.status(400).json({
+        success: false,
+        message: 'Your order is already on the way and cannot be cancelled',
+      });
+    }
     if (['delivered', 'cancelled_by_user', 'cancelled_by_restaurant', 'cancelled_by_admin'].includes(currentStatus)) {
       return res.status(400).json({
         success: false,
@@ -856,34 +875,21 @@ export const cancelOrder = async (req, res) => {
       });
     }
 
-    order.orderStatus = 'cancelled_by_user';
-    order.workflowStatus = 'CANCELLED';
-    order.statusHistory = Array.isArray(order.statusHistory) ? order.statusHistory : [];
-    order.statusHistory.push({
-      byRole: 'USER',
-      from: currentStatus || '',
-      to: 'cancelled_by_user',
-      note: String(req.body?.reason || 'Quick commerce order cancelled by user').trim(),
-    });
-
-    if (order.payment?.method === 'cash') {
-      order.payment.status = 'failed';
-    }
-
-    await order.save({ validateModifiedOnly: true });
-
-    await SellerOrder.updateMany(
+    const reason = String(req.body?.reason || 'Quick commerce order cancelled by user').trim();
+    order = await cancelOrderAtomically(
+      order,
+      'cancelled_by_user',
+      { byRole: 'USER', byId: idQuery.userId, note: reason },
       {
-        orderId: order.orderId,
-        status: { $nin: ['cancelled', 'delivered'] },
-      },
-      {
-        $set: {
-          status: 'cancelled',
-          workflowStatus: 'CANCELLED',
-        },
+        requestedMethod: req.body?.refundTo === 'wallet' && idQuery.userId ? 'wallet' : 'gateway',
+        requestedByUser: true,
+        reason,
+        role: 'USER',
+        roleId: idQuery.userId,
+        kind: 'cancelled_by_user',
       },
     );
+    await cancelSellerOrdersForParent(order, 'Cancelled by user');
 
     emitQuickOrderStatusUpdate(order, 'Quick order cancelled successfully.');
 
@@ -899,7 +905,7 @@ export const cancelOrder = async (req, res) => {
     });
   } catch (error) {
     logger.error(`Quick cancelOrder failed: ${error?.message || error}`);
-    return res.status(500).json({
+    return res.status(error.statusCode || 500).json({
       success: false,
       message: error?.message || 'Failed to cancel quick order',
       error: error?.message || 'Failed to cancel quick order',
@@ -943,61 +949,30 @@ export const verifyPayment = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Order not found' });
     }
 
-    const isValid = verifyPaymentSignature(razorpayOrderId, razorpayPaymentId, razorpaySignature);
-    if (!isValid) {
-      return res.status(400).json({ success: false, message: 'Invalid payment signature' });
-    }
-
-    let isAuthorized = false;
-    try {
-        const paymentInfo = await fetchRazorpayPayment(razorpayPaymentId);
-        if (paymentInfo && (paymentInfo.status === 'captured' || paymentInfo.status === 'authorized')) {
-            isAuthorized = true;
-        }
-    } catch (e) {
-        logger.error(`Razorpay fetch failed: ${e.message}`);
-    }
-
-    if (!order.payment) order.payment = {};
-    if (!order.payment.razorpay) order.payment.razorpay = {};
-    
-    order.payment.status = isAuthorized ? 'paid' : 'failed';
-    order.payment.razorpay.paymentId = razorpayPaymentId;
-    order.payment.razorpay.signature = razorpaySignature;
-    order.payment.razorpay.status = isAuthorized ? 'captured' : 'failed';
-
-    await order.save();
-
-    if (isAuthorized) {
-        await SellerOrder.updateMany(
-            { orderId: order.orderId },
-            { 
-              $set: { 
-                'payment.status': 'paid',
-                'status': 'pending',
-                'workflowStatus': 'SELLER_PENDING'
-              } 
-            }
-        );
-        const updatedSellerOrders = await SellerOrder.find({ orderId: order.orderId }).lean();
-        emitQuickSellerOrders(updatedSellerOrders);
-        emitQuickOrderStatusUpdate(order, 'Quick order payment verified and placed successfully.');
+    const { order: paidOrder, newlyPaid } = await verifyOrderPayment(
+      order,
+      { razorpayOrderId, razorpayPaymentId, razorpaySignature },
+      { roleId: idQuery.userId },
+    );
+    if (newlyPaid) {
+      emitQuickOrderStatusUpdate(paidOrder, 'Quick order payment verified and placed successfully.');
     }
 
     return res.json({
         success: true,
         message: 'Payment verified successfully',
         result: {
-            id: order._id,
-            status: order.orderStatus,
-            paymentStatus: order.payment.status,
+            id: paidOrder._id,
+            status: paidOrder.orderStatus,
+            paymentStatus: paidOrder.payment.status,
             paymentId: razorpayPaymentId
         }
     });
   } catch (error) {
     logger.error(`Quick verifyPayment failed: ${error?.message || error}`);
-    return res.status(500).json({
+    return res.status(error.statusCode || 500).json({
       success: false,
+      message: error?.message || 'Failed to verify payment',
       error: error?.message || 'Failed to verify payment',
     });
   }

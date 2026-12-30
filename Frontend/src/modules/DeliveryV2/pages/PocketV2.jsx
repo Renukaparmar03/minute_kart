@@ -174,9 +174,11 @@ export const PocketV2 = () => {
               setDepositAmount("");
               // Refresh data
               window.location.reload();
+            } else {
+              toast.error(verifyRes?.data?.message || "Verification failed");
             }
           } catch (err) {
-            toast.error("Verification failed");
+            toast.error(err?.response?.data?.message || "Verification failed. Contact support.");
           } finally {
             setDepositing(false);
           }
@@ -186,7 +188,7 @@ export const PocketV2 = () => {
       });
     } catch (err) {
       setDepositing(false);
-      toast.error("Deposit failed to start");
+      toast.error(err?.response?.data?.message || "Deposit failed to start");
     }
   };
 

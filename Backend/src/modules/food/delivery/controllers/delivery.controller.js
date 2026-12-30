@@ -260,9 +260,9 @@ export const verifyCashDepositPaymentController = async (req, res, next) => {
     try {
         const deliveryPartnerId = req.user?.userId;
         const data = await verifyDeliveryCashDepositPayment(deliveryPartnerId, {
-            razorpayOrderId: req.body?.razorpay_order_id,
-            razorpayPaymentId: req.body?.razorpay_payment_id,
-            razorpaySignature: req.body?.razorpay_signature,
+            razorpayOrderId: req.body?.razorpay_order_id || req.body?.razorpayOrderId,
+            razorpayPaymentId: req.body?.razorpay_payment_id || req.body?.razorpayPaymentId,
+            razorpaySignature: req.body?.razorpay_signature || req.body?.razorpaySignature,
             amount: req.body?.amount
         });
         return sendResponse(res, 200, 'Cash deposit verified successfully', data);

@@ -283,25 +283,29 @@ export default function QuickSharedCart({ initialAddress = null, addressMode = "
           orderType: "quick",
         },
         handler: async (response) => {
-          const verifyResponse = await orderAPI.verifyPayment({
-            orderId: order?._id || order?.id || order?.orderId,
-            razorpayOrderId: response.razorpay_order_id,
-            razorpayPaymentId: response.razorpay_payment_id,
-            razorpaySignature: response.razorpay_signature,
-          });
+          try {
+            const verifyResponse = await orderAPI.verifyPayment({
+              orderId: order?._id || order?.id || order?.orderId,
+              razorpayOrderId: response.razorpay_order_id,
+              razorpayPaymentId: response.razorpay_payment_id,
+              razorpaySignature: response.razorpay_signature,
+            });
+            if (!verifyResponse?.data?.success) {
+              throw new Error(verifyResponse?.data?.message || "Payment verification failed");
+            }
 
-          if (verifyResponse?.data?.success) {
             toast.success("Quick order placed successfully");
             setPlacedOrderId(order?._id || order?.orderId || order?.id);
             setPlacedOrderData(order || null);
             setShowOrderSuccess(true);
             window.dispatchEvent(new CustomEvent('order-placed', { detail: { order } }));
             clearCart();
+          } catch (err) {
+            console.error("Quick order payment verification failed", err);
+            toast.error(err?.response?.data?.message || err?.message || "Payment verification failed");
+          } finally {
             setIsPlacingOrder(false);
-            return;
           }
-
-          throw new Error("Payment verification failed");
         },
         onClose: async () => {
           try {

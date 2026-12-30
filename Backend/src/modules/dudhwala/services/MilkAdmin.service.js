@@ -110,10 +110,14 @@ export const MilkAdminService = {
       case 'reject':
         if (plan.status !== 'pending_approval') throw new ValidationError('Only pending plans can be rejected');
         newStatus = 'rejected';
+        // Claim it before any money moves, so a double click cannot refund twice.
+        if (!(await MilkActivePlan.updateOne({ _id: plan._id, status: 'pending_approval' }, { $set: { status: 'rejected' } })).modifiedCount) {
+          throw new ValidationError('This plan was already processed');
+        }
         
         // Handle Refund
         const order = await MilkPlanOrder.findById(plan.orderId);
-        if (order && order.payment.status === 'success' && order.payment.method === 'razorpay' && order.payment.razorpayPaymentId) {
+        if (order && order.payment.status === 'completed' && order.payment.razorpayPaymentId) {
             try {
                 const refundResult = await initiateRazorpayRefund(
                     order.payment.razorpayPaymentId, 

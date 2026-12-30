@@ -58,6 +58,7 @@ const sellerOrderSchema = new mongoose.Schema(
     status: {
       type: String,
       enum: [
+        "created", // waiting for the customer's online payment
         "pending",
         "confirmed",
         "packed",

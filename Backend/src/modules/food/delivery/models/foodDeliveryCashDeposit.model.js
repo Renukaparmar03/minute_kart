@@ -8,9 +8,9 @@ const foodDeliveryCashDepositSchema = new mongoose.Schema({
         index: true
     },
     amount: {
+        // Negative for admin corrections that increase the rider's cash in hand.
         type: Number,
-        required: true,
-        min: 0
+        required: true
     },
     paymentMethod: {
         type: String,

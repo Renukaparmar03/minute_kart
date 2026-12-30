@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { FoodOrder } from '../../orders/models/order.model.js';
+import { getRestaurantSubtotal } from '../../orders/services/foodTransaction.service.js';
 import { FoodTransaction } from '../../orders/models/foodTransaction.model.js';
 import { FoodRestaurant } from '../models/restaurant.model.js';
 import { FoodRestaurantWithdrawal } from '../models/foodRestaurantWithdrawal.model.js';
@@ -80,14 +81,15 @@ export async function getRestaurantFinance(restaurantId, query = {}) {
     const nowWindow = getFixedCurrentCycleWindow(new Date());
 
     // Current cycle: sum ledger payouts in the fixed window.
-    const currentTransactions = await FoodTransaction.find({
+    // Only delivered orders are earnings; a paid order can still be cancelled and refunded.
+    const currentTransactions = (await FoodTransaction.find({
         restaurantId: rid,
         status: { $in: ['captured', 'authorized'] },
         createdAt: { $gte: nowWindow.start, $lte: nowWindow.end }
     })
-        .populate('orderId', 'orderId createdAt items pricing deliveryState orderStatus')
+        .populate('orderId', 'orderId orderType createdAt items pricing deliveryState orderStatus')
         .sort({ createdAt: -1 })
-        .lean();
+        .lean()).filter((tx) => tx.orderId?.orderStatus === 'delivered');
 
     const currentCycleOrders = currentTransactions.map((tx) => {
         const order = tx.orderId || {};
@@ -109,7 +111,7 @@ export async function getRestaurantFinance(restaurantId, query = {}) {
             paymentMethod: tx.paymentMethod || order?.payment?.method,
             orderStatus: order?.orderStatus || order?.deliveryState?.currentPhase || order?.deliveryState?.status,
             status: tx.status,
-            itemTotal: Number(order?.pricing?.subtotal || 0)
+            itemTotal: getRestaurantSubtotal(order)
         };
     });
 
@@ -118,39 +120,39 @@ export async function getRestaurantFinance(restaurantId, query = {}) {
         0
     );
 
-    // Calculate global estimated payout (all unsettled transactions)
-    const allUnsettledTransactions = await FoodTransaction.find({
-        restaurantId: rid,
-        status: { $in: ['captured', 'authorized'] },
-        'settlement.isRestaurantSettled': { $ne: true }
-    }).select('amounts.restaurantShare').lean();
-
-    const globalEstimatedPayout = allUnsettledTransactions.reduce(
-        (sum, tx) => sum + (Number(tx.amounts?.restaurantShare) || 0),
-        0
-    );
-
-    // Block only pending withdrawals from available balance.
-    // Approved/rejected requests are processed records and should not keep locking payout.
-    const pendingWithdrawalsAgg = await FoodRestaurantWithdrawal.aggregate([
+    // Everything ever earned from delivered orders and not settled elsewhere
+    const [earned] = await FoodTransaction.aggregate([
         {
             $match: {
                 restaurantId: rid,
-                $expr: {
-                    $eq: [{ $toLower: { $trim: { input: '$status' } } }, 'pending']
-                }
+                status: { $in: ['captured', 'authorized'] },
+                'settlement.isRestaurantSettled': { $ne: true }
             }
         },
-        { $group: { _id: null, total: { $sum: '$amount' } } }
+        { $lookup: { from: FoodOrder.collection.name, localField: 'orderId', foreignField: '_id', as: 'order' } },
+        { $match: { 'order.orderStatus': 'delivered' } },
+        { $group: { _id: null, total: { $sum: '$amounts.restaurantShare' } } }
     ]);
-    const totalPendingWithdrawals = Number(pendingWithdrawalsAgg?.[0]?.total || 0);
-    const availableBalance = Math.max(0, globalEstimatedPayout - totalPendingWithdrawals);
+
+    // Pending requests lock the balance and approved ones are already paid out; only rejected ones free it again.
+    const withdrawalTotals = await FoodRestaurantWithdrawal.aggregate([
+        { $match: { restaurantId: rid } },
+        { $group: { _id: { $toLower: { $trim: { input: '$status' } } }, total: { $sum: '$amount' } } }
+    ]);
+    const withdrawalTotal = (status) => Number(withdrawalTotals.find((w) => w._id === status)?.total || 0);
+    const totalPendingWithdrawals = withdrawalTotal('pending');
+    const totalApprovedWithdrawals = withdrawalTotal('approved');
+    const availableBalance = Math.max(
+        0,
+        Math.round((Number(earned?.total || 0) - totalPendingWithdrawals - totalApprovedWithdrawals) * 100) / 100
+    );
 
     const currentCycle = {
         start: { ...nowWindow.startMeta },
         end: { ...nowWindow.endMeta },
         totalEarnings: currentCycleEstimatedPayout, // We still show current cycle earnings label
-        totalWithdrawn: totalPendingWithdrawals,
+        totalWithdrawn: totalApprovedWithdrawals,
+        pendingWithdrawals: totalPendingWithdrawals,
         estimatedPayout: availableBalance, // This is what UI shows as "Estimated Payout" (Available Balance)
         totalOrders: currentCycleOrders.length,
         payoutDate: null,
@@ -171,14 +173,14 @@ export async function getRestaurantFinance(restaurantId, query = {}) {
 
     let pastCyclesResult = { orders: [], totalOrders: 0 };
     if (startDate && endDate) {
-        const pastTransactions = await FoodTransaction.find({
+        const pastTransactions = (await FoodTransaction.find({
             restaurantId: rid,
             status: { $in: ['captured', 'authorized'] },
             createdAt: { $gte: startDate, $lte: endDate }
         })
-            .populate('orderId', 'orderId createdAt items pricing deliveryState orderStatus')
+            .populate('orderId', 'orderId orderType createdAt items pricing deliveryState orderStatus')
             .sort({ createdAt: -1 })
-            .lean();
+            .lean()).filter((tx) => tx.orderId?.orderStatus === 'delivered');
 
         const pastCycleOrders = pastTransactions.map((tx) => {
             const order = tx.orderId || {};
@@ -201,7 +203,7 @@ export async function getRestaurantFinance(restaurantId, query = {}) {
                 paymentMethod: tx.paymentMethod || order?.payment?.method,
                 orderStatus: order?.orderStatus || order?.deliveryState?.currentPhase || order?.deliveryState?.status,
                 status: tx.status,
-                itemTotal: Number(order?.pricing?.subtotal || 0)
+                itemTotal: getRestaurantSubtotal(order)
             };
         });
 

@@ -1,3 +1,4 @@
+import { parsePayoutAmount, withPayoutLock } from "../../../../core/payments/payoutLock.js";
 import ms from "ms";
 import mongoose from "mongoose";
 import {
@@ -2174,14 +2175,20 @@ export const getSellerEarningsController = async (req, res) => {
 
 export const requestSellerWithdrawalController = async (req, res) => {
   try {
+    await withPayoutLock("SELLER", sellerScope(req), () => createSellerWithdrawal(req, res));
+  } catch (error) {
+    return sendError(res, error.statusCode || 500, error.message || "Failed to create withdrawal");
+  }
+};
+
+const createSellerWithdrawal = async (req, res) => {
     const sellerId = sellerScope(req);
-    const amount = Math.abs(num(req.body?.amount));
+    const amount = parsePayoutAmount(req.body?.amount);
     const requestedMethod = str(
       req.body?.paymentMethod || req.body?.method,
     ).toLowerCase();
-    if (!amount) {
-      return sendError(res, 400, "Enter a valid withdrawal amount");
-    }
+    // Same balance the seller sees on the Earnings page.
+    await reconcileSellerDeliveredOrders(sellerId);
 
     const [seller, transactions, deliveredOrders] = await Promise.all([
       Seller.findById(sellerId).select("bankInfo").lean(),
@@ -2226,8 +2233,13 @@ export const requestSellerWithdrawalController = async (req, res) => {
       .filter((item) => item.type === "Order Payment")
       .reduce((sum, item) => sum + num(item.amount), 0);
 
+    // Return deductions reduce what can be withdrawn.
+    const totalAdjustments = transactions
+      .filter((item) => item.type === "Adjustment" && item.status === "Settled")
+      .reduce((sum, item) => sum + num(item.amount), 0);
+
     const netEarnings =
-      orderNetEarnings > 0 ? orderNetEarnings : txnNetEarnings;
+      (orderNetEarnings > 0 ? orderNetEarnings : txnNetEarnings) + totalAdjustments;
 
     const totalWithdrawn = transactions
       .filter((item) => item.type === "Withdrawal" && item.status === "Settled")
@@ -2271,9 +2283,6 @@ export const requestSellerWithdrawalController = async (req, res) => {
     });
 
     return res.status(201).json({ success: true, result: created.toObject() });
-  } catch (error) {
-    return sendError(res, 500, error.message || "Failed to create withdrawal");
-  }
 };
 
 export const getSellerStatsController = async (req, res) => {

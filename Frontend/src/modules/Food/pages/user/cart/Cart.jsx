@@ -181,7 +181,6 @@ export default function Cart() {
   const { 
     cart: masterCart, 
     foodItems, 
-    quickItems, 
     updateQuantity, 
     addToCart, 
     getCartCount, 
@@ -192,8 +191,6 @@ export default function Cart() {
   // For the Food Cart page, we only care about food items
   const cart = foodItems;
   const displayItems = foodItems;
-  const hasFoodItems = foodItems.length > 0;
-  const hasQuickItems = quickItems.length > 0;
   const isQuickCart = false; // This page is always a food cart view
 
   const { getDefaultAddress, getDefaultPaymentMethod, setDefaultAddress, addresses, paymentMethods, userProfile } = useProfile()
@@ -1069,8 +1066,8 @@ export default function Cart() {
   // Calculate pricing from backend whenever cart, address, or coupon changes
   useEffect(() => {
     const calculatePricing = async () => {
-      // Don't calculate here if it's a mixed or quick cart - those components handle their own pricing
-      if (cart.length === 0 || !hasSavedAddress || (hasQuickItems && hasFoodItems) || isQuickCart) {
+      // Quick items in the shared cart are ordered separately and don't affect the food price
+      if (cart.length === 0 || !hasSavedAddress || isQuickCart) {
         setPricing(null)
         return
       }

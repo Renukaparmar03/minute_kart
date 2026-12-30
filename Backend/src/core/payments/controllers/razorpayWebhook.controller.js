@@ -1,9 +1,46 @@
 import crypto from 'crypto';
-import mongoose from 'mongoose';
 import { FoodOrder } from '../../../modules/food/orders/models/order.model.js';
 import * as foodTransactionService from '../../../modules/food/orders/services/foodTransaction.service.js';
+import { finalizeOnlinePayment, syncRazorpayQrPayment } from '../../../modules/food/orders/services/order.service.js';
+import { fetchRazorpayOrder } from '../../../modules/food/orders/helpers/razorpay.helper.js';
+import { creditWalletTopupFromWebhook } from '../../../modules/food/user/services/userWallet.service.js';
+import { recordCashDeposit } from '../../../modules/food/delivery/services/deliveryFinance.service.js';
+import { MilkPlanOrder } from '../../../modules/dudhwala/models/MilkPlanOrder.model.js';
+import { MilkOrderService } from '../../../modules/dudhwala/services/MilkOrder.service.js';
 import { config } from '../../../config/env.js';
 import { logger } from '../../../utils/logger.js';
+
+/**
+ * Books a captured payment to whatever it was made for. This is what saves the customer when the
+ * app is closed right after paying; every branch is safe to run again after the app's own verify call.
+ */
+async function applyCapturedPayment({ order_id: rzOrderId, id: paymentId }) {
+    if (!rzOrderId) return 'no order (payment link)';
+
+    const order = await FoodOrder.findOne({ 'payment.razorpay.orderId': rzOrderId }).select('_id orderId').lean();
+    if (order) {
+        const { newlyPaid } = await finalizeOnlinePayment(order._id, { paymentId });
+        return `order ${order.orderId} ${newlyPaid ? 'marked paid' : 'was already paid'}`;
+    }
+
+    const milkOrder = await MilkPlanOrder.findOne({ 'payment.razorpayOrderId': rzOrderId }).select('_id').lean();
+    if (milkOrder) {
+        await MilkOrderService.activatePaidOrder(milkOrder._id, { razorpayPaymentId: paymentId });
+        return `milk order ${milkOrder._id} activated`;
+    }
+
+    const rzOrder = await fetchRazorpayOrder(rzOrderId);
+    const details = { orderId: rzOrderId, paymentId, amount: Number(rzOrder.amount) / 100 };
+    if (rzOrder.notes?.type === 'wallet_topup') {
+        const credited = await creditWalletTopupFromWebhook(rzOrder.notes.userId, details);
+        return `wallet top-up ${credited ? 'credited' : 'was already credited'}`;
+    }
+    if (rzOrder.notes?.type === 'cash_deposit') {
+        await recordCashDeposit(rzOrder.notes.deliveryPartnerId, details);
+        return 'rider cash deposit recorded';
+    }
+    return null;
+}
 
 /**
  * ✅ NEW: Centralized Razorpay Webhook Handler (Core Layer)
@@ -36,39 +73,18 @@ export const handleRazorpayWebhook = async (req, res) => {
         // --- 🟢 Handle Payment Captured (Success) ---
         if (event === 'payment.captured') {
             const paymentObj = payload.payment.entity;
-            const rzOrderId = paymentObj.order_id;
-            const rzPaymentId = paymentObj.id;
+            const outcome = await applyCapturedPayment(paymentObj);
+            if (outcome) logger.info(`Webhook [payment.captured]: ${outcome}`);
+            else logger.warn(`Webhook [payment.captured]: nothing found for RZ-Order: ${paymentObj.order_id}`);
+        }
 
-            // Atomic update to mark as paid if not already
-            const order = await FoodOrder.findOneAndUpdate(
-                { 
-                    "payment.razorpay.orderId": rzOrderId, 
-                    "payment.status": { $ne: 'paid' } 
-                },
-                { 
-                    $set: { 
-                        "payment.status": 'paid', 
-                        "payment.razorpay.paymentId": rzPaymentId 
-                    } 
-                },
-                { new: true }
-            );
-
+        // --- 🟢 Rider's COD QR was paid ---
+        if (event === 'payment_link.paid') {
+            const linkId = payload.payment_link?.entity?.id;
+            const order = linkId && await FoodOrder.findOne({ 'payment.qr.paymentLinkId': linkId });
             if (order) {
-                // ✅ UPDATED: Wrapped in try-catch to prevent secondary failures from breaking the webhook response
-                try {
-                    await foodTransactionService.updateTransactionStatus(order._id, 'captured', {
-                        status: 'captured',
-                        razorpayPaymentId: rzPaymentId,
-                        note: 'Payment status synced via Webhook (payment.captured)'
-                    });
-                } catch (ledgerErr) {
-                    logger.error(`Webhook Ledger Error (Order ${order.orderId}): ${ledgerErr.message}`);
-                }
-                logger.info(`Webhook [payment.captured]: Synced Order ${order.orderId} (Status=paid)`);
-            } else {
-                // ✅ ADDED: Log warn if order not found but payment was captured
-                logger.warn(`Webhook [payment.captured]: Order not found or already paid for RZ-Order: ${rzOrderId}`);
+                await syncRazorpayQrPayment(order);
+                logger.info(`Webhook [payment_link.paid]: Order ${order.orderId} (Status=${order.payment.status})`);
             }
         }
 
@@ -88,18 +104,22 @@ export const handleRazorpayWebhook = async (req, res) => {
                 { 
                     $set: { 
                         "payment.status": 'refunded',
-                        "payment.refund": {
-                            status: 'processed',
-                            amount: refundAmount,
-                            refundId: rzRefundId,
-                            processedAt: new Date()
-                        }
+                        // Field by field, so who asked for the refund and why is kept.
+                        "payment.refund.status": 'processed',
+                        "payment.refund.amount": refundAmount,
+                        "payment.refund.refundId": rzRefundId,
+                        "payment.refund.processedMethod": 'gateway',
+                        "payment.refund.processedAt": new Date()
                     } 
                 },
                 { new: true }
             );
 
             if (order) {
+                await foodTransactionService.updateTransactionStatus(order._id, 'refunded', {
+                    status: 'refunded',
+                    note: 'Refund confirmed by Razorpay (refund.processed)'
+                });
                 logger.info(`Webhook [refund.processed]: Synced Order ${order.orderId} (Refunded)`);
             } else {
                 // ✅ ADDED: Log warn if order not found for refund

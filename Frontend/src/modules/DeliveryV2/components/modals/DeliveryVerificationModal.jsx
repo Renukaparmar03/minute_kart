@@ -239,7 +239,9 @@ const PaymentModal = ({ order, otpString, onComplete, onClose }) => {
 
   // State for OTP re-entry for online paid orders
   const [paymentOtp, setPaymentOtp] = useState(["", "", "", ""]);
-  const [isPaymentOtpVerified, setIsPaymentOtpVerified] = useState(false);
+  // No code here means the server accepted it before the app was reopened: nothing to re-enter.
+  const needsOtpReentry = Boolean(otpString);
+  const [isPaymentOtpVerified, setIsPaymentOtpVerified] = useState(!needsOtpReentry);
   const paymentInputRefs = useRef([]);
 
   const orderId = order.orderId || order._id || "ORD";
@@ -259,13 +261,14 @@ const PaymentModal = ({ order, otpString, onComplete, onClose }) => {
   };
 
   useEffect(() => {
+    if (!needsOtpReentry) return;
     const enteredOtp = paymentOtp.join("");
     if (enteredOtp.length === 4 && enteredOtp === otpString) {
       setIsPaymentOtpVerified(true);
     } else {
       setIsPaymentOtpVerified(false);
     }
-  }, [paymentOtp, otpString]);
+  }, [paymentOtp, otpString, needsOtpReentry]);
 
   useEffect(() => {
     // Auto-focus first OTP input for online paid orders if not verified
@@ -423,7 +426,7 @@ const PaymentModal = ({ order, otpString, onComplete, onClose }) => {
               </div>
             )}
 
-            {isPaid && (
+            {isPaid && needsOtpReentry && (
               <div className="flex flex-col gap-3 mt-4">
                 <p className="text-sm font-bold text-gray-900 text-center">
                   Re-enter Handover Code to Complete
@@ -568,7 +571,8 @@ export const DeliveryVerificationModal = ({ order, onComplete, onClose }) => {
   // If OTP was already verified on mount and it's a non-COD order, auto-complete
   useEffect(() => {
     if (step === "complete" && !isCod) {
-      onComplete(verifiedOtp);
+      // On failure the error is shown and the slider below stays available for another try.
+      Promise.resolve(onComplete(verifiedOtp)).catch(() => {});
     }
   }, []); // only on mount
 

@@ -441,6 +441,32 @@ const CartPage = () => {
     fetchCoupons();
   }, []);
 
+  // The discount depends on the cart, so work it out again whenever the cart total changes.
+  const couponCode = selectedCoupon?.code || "";
+  useEffect(() => {
+    if (!couponCode || !cart.length) return undefined;
+    let stale = false;
+    customerApi
+      .validateCoupon({ code: couponCode, cartTotal, items: cart, customerId: user?._id })
+      .then((res) => {
+        if (stale || !res.data?.success) return;
+        setSelectedCoupon((current) =>
+          current?.code === couponCode ? { ...current, ...res.data.result } : current,
+        );
+      })
+      .catch((error) => {
+        // Only a refusal removes the coupon. On a network error the server still checks it at checkout.
+        const status = error.response?.status;
+        if (stale || (status !== 400 && status !== 404)) return;
+        setSelectedCoupon(null);
+        showToast(error.response?.data?.message || "Coupon removed", "error");
+      });
+    return () => {
+      stale = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cartTotal, couponCode]);
+
   const handleApplyCoupon = async (coupon) => {
     try {
       const payload = {
@@ -509,9 +535,11 @@ const CartPage = () => {
           location: selectedAddress.location,
         },
         paymentMode: selectedPayment === "razorpay" ? "ONLINE" : selectedPayment === "wallet" ? "WALLET" : "COD",
+        couponCode: selectedCoupon?.code || undefined,
         discountTotal: selectedCoupon ? selectedCoupon.discountAmount || selectedCoupon.discount || 0 : 0,
         taxTotal: gstAmount,
         platformFee: platformFee,
+        deliveryTip: selectedTip || 0,
         timeSlot: "now",
       };
 
@@ -521,7 +549,11 @@ const CartPage = () => {
         const placedOrderId = order?.orderId || order?.orderNumber || order?.id || order?._id || "";
 
         // Online Payment
-        if (selectedPayment === "razorpay" && response.data.razorpay) {
+        if (selectedPayment === "razorpay" && !response.data.razorpay) {
+          try { await customerApi.cancelOrder(placedOrderId); } catch (e) {}
+          throw new Error("Payment gateway is not ready. Please try again.");
+        }
+        if (selectedPayment === "razorpay") {
           const razorpayData = response.data.razorpay;
           const userName = user?.name || "Customer";
           const userEmail = user?.email || "customer@example.com";
@@ -561,11 +593,11 @@ const CartPage = () => {
                       state: { prefetchedOrder: order, orderType: "quick" }
                     });
                   } else {
-                    showToast("Payment verification failed", "error");
+                    showToast(verifyRes.data.message || "Payment verification failed", "error");
                     navigate(getQuickOrderDetailPath(placedOrderId, false));
                   }
                 } catch (verifyError) {
-                  showToast("Payment verification failed", "error");
+                  showToast(verifyError.response?.data?.message || "Payment verification failed", "error");
                   navigate(getQuickOrderDetailPath(placedOrderId, false));
                 }
               },
@@ -612,7 +644,7 @@ const CartPage = () => {
     } catch (err) {
       console.error("Place order failed:", err, err.response?.data);
       showToast(
-        err.response?.data?.message || err.response?.data?.error || "Failed to place order. Please try again.",
+        err.response?.data?.message || err.response?.data?.error || err.message || "Failed to place order. Please try again.",
         "error"
       );
     } finally {

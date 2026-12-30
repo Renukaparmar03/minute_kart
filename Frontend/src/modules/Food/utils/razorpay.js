@@ -49,10 +49,13 @@ export const loadRazorpayScript = () => {
  * @param {String} options.prefill.contact - Customer phone
  * @param {Object} options.notes - Additional notes
  * @param {Function} options.handler - Success callback
- * @param {Function} options.onError - Error callback
- * @param {Function} options.onClose - Close callback
+ * @param {Function} options.onError - Called when the checkout could not be opened at all
+ * @param {Function} options.onClose - Called when the checkout was closed without a payment
+ *   (`modal.ondismiss` is accepted as well)
  */
 export const initRazorpayPayment = async (options) => {
+  const onClose = options.onClose || options.modal?.ondismiss;
+  let paid = false;
   try {
     // Load Razorpay script if not already loaded
     await loadRazorpayScript();
@@ -79,14 +82,15 @@ export const initRazorpayPayment = async (options) => {
         color: '#E23744'
       },
       handler: function(response) {
+        paid = true;
         if (options.handler) {
           options.handler(response);
         }
       },
       modal: {
         ondismiss: function() {
-          if (options.onClose) {
-            options.onClose();
+          if (!paid && onClose) {
+            onClose();
           }
         },
         // Ensure modal is clickable
@@ -102,20 +106,11 @@ export const initRazorpayPayment = async (options) => {
 
     const razorpay = new window.Razorpay(razorpayOptions);
     
-    // Handle payment failures
+    // A failed attempt is not the end: Razorpay shows the reason and lets the customer retry in the
+    // same window. Callers cancel the order in onError, so it must not run here. Giving up closes
+    // the window, which runs onClose.
     razorpay.on('payment.failed', function(response) {
-      console.error('Razorpay payment failed:', response);
-      if (options.onError) {
-        options.onError(response.error || { description: 'Payment failed. Please try again.' });
-      }
-    });
-
-    // Handle payment method selection failures
-    razorpay.on('payment.method_selection_failed', function(response) {
-      console.error('Razorpay payment method selection failed:', response);
-      if (options.onError) {
-        options.onError(response.error || { description: 'Please select another payment method.' });
-      }
+      console.error('Razorpay payment attempt failed:', response?.error);
     });
 
     // Open Razorpay modal

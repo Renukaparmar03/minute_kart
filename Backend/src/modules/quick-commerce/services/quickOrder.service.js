@@ -7,7 +7,6 @@ import { SellerTransaction } from '../seller/models/sellerTransaction.model.js';
 import { QuickOrder } from '../models/order.model.js';
 import { FoodDeliveryPartner } from '../../food/delivery/models/deliveryPartner.model.js';
 import {
-  pushStatusHistory,
   notifyOwnerSafely,
   notifyOwnersSafely,
   buildDeliverySocketPayload,
@@ -16,8 +15,7 @@ import {
   haversineKm,
 } from '../../food/orders/services/order.helpers.js';
 import { tryAutoAssign } from '../../food/orders/services/order-dispatch.service.js';
-import { initiateRazorpayRefund } from '../../food/orders/helpers/razorpay.helper.js';
-import * as foodTransactionService from '../../food/orders/services/foodTransaction.service.js';
+import { settleCancelledPayment } from '../../food/orders/services/orderRefund.service.js';
 import { ValidationError, NotFoundError } from '../../../core/auth/errors.js';
 import { emitQuickCommerceStatusUpdate } from './quickStatusRealtime.service.js';
 
@@ -47,12 +45,83 @@ const SELLER_TO_WORKFLOW_MAP = {
   cancelled: "CANCELLED",
 };
 
+/** How far a seller has come; a step may not go backwards. */
+const SELLER_STATUS_RANK = { pending: 1, confirmed: 2, packed: 3, ready_for_pickup: 4 };
+
+const findParentOrder = (sellerOrder) =>
+  sellerOrder.parentOrderId
+    ? QuickOrder.findById(sellerOrder.parentOrderId)
+    : QuickOrder.findOne({ orderType: { $in: ['quick', 'mixed'] }, orderId: sellerOrder.orderId });
+
+/** Throws when the seller may no longer (or not yet) act on the order. */
+const assertSellerCanUpdate = (sellerOrder, parentOrder, nextStatus) => {
+  const parentStatus = String(parentOrder?.orderStatus || '');
+  if (sellerOrder.status === 'cancelled' || parentStatus.startsWith('cancelled')) {
+    throw new ValidationError('This order has been cancelled');
+  }
+  if (['out_for_delivery', 'delivered'].includes(sellerOrder.status) || ['picked_up', 'delivered'].includes(parentStatus)) {
+    throw new ValidationError('This order is already with the delivery partner');
+  }
+  const awaitingPayment =
+    sellerOrder.status === 'created' ||
+    (parentOrder?.payment?.method === 'razorpay' && parentOrder.payment.status !== 'paid');
+  if (awaitingPayment) {
+    throw new ValidationError('The customer has not completed the online payment yet');
+  }
+  if (nextStatus === 'cancelled') return;
+  if (!SELLER_STATUS_RANK[nextStatus]) throw new ValidationError('Invalid order status');
+  if (SELLER_STATUS_RANK[nextStatus] < (SELLER_STATUS_RANK[sellerOrder.status] || 0)) {
+    throw new ValidationError(`Order is already ${String(sellerOrder.status).replace(/_/g, ' ')}`);
+  }
+};
+
+/**
+ * Applies a seller's step to the parent order. Conditional on the status that was read, so it can
+ * never overwrite a cancellation (or another seller's step) that happens at the same moment.
+ */
+const updateParentStatus = async (parentOrder, sellerId, nextStatus) => {
+  let current = parentOrder;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const from = current.orderStatus;
+    const target = SELLER_TO_PARENT_STATUS_MAP[nextStatus];
+    const to = isStatusAdvance(from, target) ? target : from;
+    const updated = await QuickOrder.findOneAndUpdate(
+      { _id: current._id, orderStatus: from },
+      {
+        $set: { orderStatus: to },
+        $push: {
+          statusHistory: {
+            at: new Date(),
+            byRole: 'SELLER',
+            byId: sellerId,
+            from,
+            to,
+            note: current.orderType === 'mixed'
+              ? `Seller updated mixed-order leg to ${nextStatus}`
+              : `Seller updated status to ${nextStatus}`,
+          },
+        },
+      },
+      { new: true },
+    );
+    if (updated) return updated;
+    current = await QuickOrder.findById(current._id);
+    if (!current || String(current.orderStatus).startsWith('cancelled')) {
+      throw new ValidationError('This order has been cancelled');
+    }
+    if (['picked_up', 'delivered'].includes(current.orderStatus)) {
+      throw new ValidationError('This order is already with the delivery partner');
+    }
+  }
+  throw new ValidationError('This order was just updated. Please refresh and try again.');
+};
+
 /**
  * Main service for Quick Commerce Order lifecycle
  */
 export const updateSellerOrderStatus = async (sellerOrderId, sellerId, nextStatus) => {
   const isId = mongoose.Types.ObjectId.isValid(sellerOrderId);
-  const sellerOrder = await SellerOrder.findOne({
+  let sellerOrder = await SellerOrder.findOne({
     sellerId,
     $or: [
       ...(isId ? [{ _id: sellerOrderId }] : []),
@@ -60,184 +129,92 @@ export const updateSellerOrderStatus = async (sellerOrderId, sellerId, nextStatu
     ]
   });
   if (!sellerOrder) throw new NotFoundError('Seller order not found');
+  if (sellerOrder.status === nextStatus) return sellerOrder;
 
-  const currentStatus = sellerOrder.status;
-  if (currentStatus === nextStatus) return sellerOrder;
+  let parentOrder = await findParentOrder(sellerOrder);
+  assertSellerCanUpdate(sellerOrder, parentOrder, nextStatus);
 
-  // 1. Update SellerOrder
-  sellerOrder.status = nextStatus;
-  sellerOrder.workflowStatus = SELLER_TO_WORKFLOW_MAP[nextStatus] || sellerOrder.workflowStatus;
-  if (nextStatus === 'delivered') sellerOrder.deliveredAt = new Date();
-  await sellerOrder.save();
-
-  // 1b. Earnings credit: create/upsert an "Order Payment" transaction once delivered.
-  // This is idempotent (unique by sellerId + orderId + type).
-  if (nextStatus === 'delivered') {
-    const receivableRaw =
-      Number(sellerOrder?.pricing?.receivable) ||
-      Math.max(
-        0,
-        Number(sellerOrder?.pricing?.subtotal || 0) - Number(sellerOrder?.pricing?.commission || 0),
+  // 1. Parent order first: it decides whether the step is still allowed.
+  if (parentOrder) {
+    parentOrder = await updateParentStatus(parentOrder, sellerId, nextStatus);
+    if (nextStatus === 'cancelled') {
+      // Fires the model hooks that give wallet money and stock back.
+      await parentOrder.save({ validateModifiedOnly: true });
+      parentOrder = (await settleCancelledPayment(parentOrder._id, {
+        autoRefund: true,
+        reason: 'Order cancelled by seller',
+        role: 'SELLER',
+        roleId: sellerId,
+        kind: 'cancelled_by_restaurant',
+      })) || parentOrder;
+      // The whole order is off, so other sellers must not keep packing their part.
+      await SellerOrder.updateMany(
+        { parentOrderId: parentOrder._id, status: { $nin: ['cancelled', 'delivered'] } },
+        { $set: { status: 'cancelled', workflowStatus: 'CANCELLED' } },
       );
-    const receivable = Number.isFinite(receivableRaw) ? Math.max(0, receivableRaw) : 0;
-
-    if (receivable > 0) {
-      try {
-        await SellerTransaction.findOneAndUpdate(
-          { sellerId, type: 'Order Payment', orderId: sellerOrder.orderId },
-          {
-            $set: {
-              amount: receivable,
-              status: 'Settled',
-              reference: sellerOrder.orderId,
-              customer: sellerOrder?.customer?.name || 'Customer',
-            },
-            $setOnInsert: {
-              sellerId,
-              type: 'Order Payment',
-              orderId: sellerOrder.orderId,
-              reason: '',
-            },
-          },
-          { upsert: true, new: true, setDefaultsOnInsert: true },
-        );
-      } catch (err) {
-        logger.error(
-          `[QuickEarnings] Failed to upsert seller transaction for ${sellerOrder.orderId}: ${err?.message || err}`,
-        );
-      }
     }
   }
 
-  // 2. Sync Parent Order
-  const parentOrder = sellerOrder.parentOrderId
-    ? await QuickOrder.findById(sellerOrder.parentOrderId)
-    : await QuickOrder.findOne({
-        orderType: { $in: ['quick', 'mixed'] },
-        orderId: sellerOrder.orderId,
-      });
+  // 2. This seller's leg
+  sellerOrder = (await SellerOrder.findOneAndUpdate(
+    { _id: sellerOrder._id, ...(nextStatus === 'cancelled' ? {} : { status: { $nin: ['cancelled', 'delivered', 'out_for_delivery'] } }) },
+    { $set: { status: nextStatus, workflowStatus: SELLER_TO_WORKFLOW_MAP[nextStatus] || sellerOrder.workflowStatus } },
+    { new: true },
+  )) || await SellerOrder.findById(sellerOrder._id);
+
   if (parentOrder) {
-    const parentNextStatus = SELLER_TO_PARENT_STATUS_MAP[nextStatus];
-    const fromStatus = parentOrder.orderStatus;
+    const isAcceptedStatus = ['confirmed', 'packed', 'ready_for_pickup'].includes(nextStatus);
+    const isDispatchUnassigned = !parentOrder.dispatch?.status || parentOrder.dispatch.status === 'unassigned';
 
-    if (parentNextStatus) {
-      const fromStatus = parentOrder.orderStatus;
-      const shouldUpdateParentStatus = parentOrder.orderType !== 'mixed' || isStatusAdvance(fromStatus, parentNextStatus);
+    // If confirmed or beyond -> trigger dispatch if not already assigned
+    if (isAcceptedStatus && isDispatchUnassigned) {
+      logger.info(`[QuickDispatch] Triggering dispatch for order ${parentOrder.orderId} (Status: ${nextStatus})`);
+      void triggerQuickOrderDispatch(parentOrder._id, sellerId).catch(err =>
+        logger.error(`[QuickDispatch] Trigger failed: ${err.message}`)
+      );
+    }
 
-      if (shouldUpdateParentStatus) {
-        parentOrder.orderStatus = parentNextStatus;
-      }
-      parentOrder.workflowStatus =
-        SELLER_TO_WORKFLOW_MAP[nextStatus] || parentOrder.workflowStatus;
-
-      pushStatusHistory(parentOrder, {
-        byRole: 'SELLER',
-        byId: sellerId,
-        from: fromStatus,
-        to: parentOrder.orderStatus,
-        note: parentOrder.orderType === 'mixed' 
-          ? `Seller updated mixed-order leg to ${nextStatus}`
-          : `Seller updated status to ${nextStatus}`,
-      });
-
-      // If cancelled -> handle refund
-      if (nextStatus === 'cancelled') {
-        await handleSellerOrderCancellation(parentOrder);
-      }
-
-      await parentOrder.save();
-      
-      // Handle Side Effects (Post-Save to avoid race conditions)
-      
-      // If confirmed or beyond -> trigger dispatch if not already assigned
-      const isAcceptedStatus = ['confirmed', 'preparing', 'packed', 'ready_for_pickup', 'out_for_delivery'].includes(nextStatus);
-      const isDispatchUnassigned = !parentOrder.dispatch?.status || parentOrder.dispatch.status === 'unassigned';
-      
-      if (isAcceptedStatus && isDispatchUnassigned) {
-        logger.info(`[QuickDispatch] Triggering dispatch for order ${parentOrder.orderId} (Status: ${nextStatus})`);
-        void triggerQuickOrderDispatch(parentOrder._id, sellerId).catch(err => 
-          logger.error(`[QuickDispatch] Trigger failed: ${err.message}`)
-        );
-      }
-
-      // If ready_for_pickup -> ping rider
-      if (nextStatus === 'ready_for_pickup') {
-        const assignedId = parentOrder.dispatch?.deliveryPartnerId;
-        if (assignedId) {
-          const seller = await Seller.findById(sellerId).select('shopName name profileImage location phone').lean();
-          const io = getIO();
-          const payload = buildDeliverySocketPayload(parentOrder, seller);
-          io.to(rooms.delivery(assignedId)).emit('order_ready', payload);
-        }
-      }
-      
-      // Emit Socket Updates
-      void emitQuickCommerceStatusUpdate(parentOrder, {
-        sellerId,
-        sellerStatus: sellerOrder.status,
-        sellerWorkflowStatus: sellerOrder.workflowStatus,
-      });
-
-      // FCM Notification to User
+    // If ready_for_pickup -> ping rider (sockets may run in another process, then io is null here)
+    const assignedId = parentOrder.dispatch?.deliveryPartnerId;
+    const io = getIO();
+    if (nextStatus === 'ready_for_pickup' && assignedId && io) {
+      const seller = await Seller.findById(sellerId).select('shopName name profileImage location phone').lean();
+      io.to(rooms.delivery(assignedId)).emit('order_ready', buildDeliverySocketPayload(parentOrder, seller));
+    }
+    if (nextStatus === 'cancelled' && assignedId) {
       await notifyOwnerSafely(
-        { ownerType: 'USER', ownerId: parentOrder.userId },
+        { ownerType: 'DELIVERY_PARTNER', ownerId: assignedId },
         {
-          title: `Order Update: ${nextStatus.replace(/_/g, ' ')}`,
-          body: `Your order #${parentOrder.orderId} from ${sellerOrder.items?.[0]?.name || 'the store'} is now ${nextStatus.replace(/_/g, ' ')}.`,
-          data: {
-            type: 'order_status_update',
-            orderId: parentOrder.orderId,
-            orderMongoId: parentOrder._id.toString(),
-          }
+          title: 'Order Cancelled ❌',
+          body: `Order #${parentOrder.orderId} was cancelled by the store. Please stop your current task.`,
+          data: { type: 'order_status_update', orderId: parentOrder.orderId, orderMongoId: parentOrder._id.toString() }
         }
       );
     }
+
+    // Emit Socket Updates
+    void emitQuickCommerceStatusUpdate(parentOrder, {
+      sellerId,
+      sellerStatus: sellerOrder.status,
+      sellerWorkflowStatus: sellerOrder.workflowStatus,
+    });
+
+    // FCM Notification to User
+    await notifyOwnerSafely(
+      { ownerType: 'USER', ownerId: parentOrder.userId },
+      {
+        title: `Order Update: ${nextStatus.replace(/_/g, ' ')}`,
+        body: `Your order #${parentOrder.orderId} from ${sellerOrder.items?.[0]?.name || 'the store'} is now ${nextStatus.replace(/_/g, ' ')}.`,
+        data: {
+          type: 'order_status_update',
+          orderId: parentOrder.orderId,
+          orderMongoId: parentOrder._id.toString(),
+        }
+      }
+    );
   }
 
   return sellerOrder;
-};
-
-const handleSellerOrderCancellation = async (parentOrder) => {
-  // Refund logic
-  if (
-    parentOrder.payment?.status === "paid" &&
-    parentOrder.payment?.method === "razorpay" &&
-    parentOrder.payment?.razorpay?.paymentId &&
-    (!parentOrder.payment?.refund || parentOrder.payment?.refund?.status !== "processed")
-  ) {
-    try {
-      const refundResult = await initiateRazorpayRefund(
-        parentOrder.payment.razorpay.paymentId,
-        parentOrder.pricing?.total || 0
-      );
-
-      if (refundResult.success) {
-        parentOrder.payment.status = "refunded";
-        parentOrder.payment.refund = {
-          status: "processed",
-          amount: parentOrder.pricing?.total || 0,
-          refundId: refundResult.refundId,
-          processedAt: new Date()
-        };
-      } else {
-        parentOrder.payment.refund = { status: "failed", amount: parentOrder.pricing?.total || 0 };
-      }
-    } catch (err) {
-      logger.error(`Automated refund failed for Quick Order ${parentOrder.orderId}:`, err);
-      parentOrder.payment.refund = { status: "failed", amount: parentOrder.pricing?.total || 0 };
-    }
-  }
-
-  // Update transaction
-  try {
-    await foodTransactionService.updateTransactionStatus(
-      parentOrder._id, 
-      'cancelled_by_restaurant', 
-      { note: 'Cancelled by seller' }
-    );
-  } catch (err) {
-    logger.error(`Transaction update failed for Quick Order ${parentOrder.orderId}:`, err);
-  }
 };
 
 export const syncSellerOrderFromDelivery = async (parentOrderId, deliveryStatus) => {
@@ -256,10 +233,11 @@ export const syncSellerOrderFromDelivery = async (parentOrderId, deliveryStatus)
       $or: [
         { parentOrderId },
         { orderId: parent.orderId, $or: [{ parentOrderId: null }, { parentOrderId: { $exists: false } }] }
-      ]
+      ],
+      status: { $ne: 'cancelled' },
     }),
     SellerOrder.updateMany(
-      { parentOrderId },
+      { parentOrderId, status: { $ne: 'cancelled' } },
       {
         $set: {
           status: nextSellerStatus,
@@ -269,7 +247,7 @@ export const syncSellerOrderFromDelivery = async (parentOrderId, deliveryStatus)
       },
     ),
     SellerOrder.updateMany(
-      { orderId: parent.orderId, $or: [{ parentOrderId: null }, { parentOrderId: { $exists: false } }] },
+      { orderId: parent.orderId, status: { $ne: 'cancelled' }, $or: [{ parentOrderId: null }, { parentOrderId: { $exists: false } }] },
       {
         $set: {
           parentOrderId: parent._id,

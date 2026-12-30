@@ -30,7 +30,7 @@ import {
     getRazorpayKeyId,
     isRazorpayConfigured,
     fetchRazorpayPaymentLink,
-    initiateRazorpayRefund
+    cancelPaymentLink
 } from '../helpers/razorpay.helper.js';
 import { getIO, rooms } from '../../../../config/socket.js';
 import { addOrderJob } from '../../../../queues/producers/order.producer.js';
@@ -42,19 +42,77 @@ import { reserveQuickStock, releaseQuickStock } from "../../../quick-commerce/se
 import { checkDeliveryZone } from "./delivery-zone.service.js";
 import * as foodTransactionService from './foodTransaction.service.js';
 import { isStatusAdvance } from './order.helpers.js';
+import { ONLINE_PAYMENT_METHODS, settleCancelledPayment } from './orderRefund.service.js';
+import { getSellerCommissionSnapshot } from '../../../quick-commerce/admin/services/commission.service.js';
+import { syncSellerOrderFromDelivery } from '../../../quick-commerce/services/quickOrder.service.js';
 
 const ORDER_ID_PREFIX = "FOD-";
 const ORDER_ID_LENGTH = 6;
 const USER_CANCEL_FULL_REFUND_WINDOW_MS = 30 * 1000;
 const USER_CANCEL_EDIT_WINDOW_MS = 60 * 1000;
 
+const SCHEDULED_ORDER_LEAD_MS = 15 * 60 * 1000;
+const DISPATCH_OFFER_TIMEOUT_MS = 30 * 1000;
+const noopEmitter = { to: () => noopEmitter, emit: () => true };
+
+/**
+ * Socket.IO runs in its own process (socket-server.js), so in the API process there may be no io.
+ * Falling back to a no-op keeps rider dispatch and push notifications running in that case.
+ */
+function getSocket() {
+  return getIO() || noopEmitter;
+}
+
+/**
+ * Moves an order to `to` only if nobody changed its status since it was read. This decides races
+ * such as "customer cancels while the restaurant accepts": exactly one of them wins.
+ */
+async function claimOrderStatus(order, to, { byRole, byId, note = "", set = {} }) {
+  const from = order.orderStatus;
+  const claimed = await FoodOrder.findOneAndUpdate(
+    { _id: order._id, orderStatus: from },
+    {
+      $set: { ...set, orderStatus: to },
+      $push: { statusHistory: { at: new Date(), byRole, byId: byId || undefined, from, to, note } },
+    },
+    { new: true },
+  );
+  if (!claimed) {
+    throw new ValidationError("This order was just updated. Please refresh and try again.");
+  }
+  return claimed;
+}
+
+/** Atomically cancels an order; the model's post-save hooks then return wallet money and stock. */
+export async function cancelOrderAtomically(order, to, details, settleOptions) {
+  const claimed = await claimOrderStatus(order, to, details);
+  await claimed.save({ validateModifiedOnly: true });
+  return (await settleCancelledPayment(claimed._id, settleOptions)) || claimed;
+}
+
+/** Online orders only count once the money has arrived. */
+function isPaymentReady(orderLike) {
+  const method = String(orderLike?.payment?.method || "").toLowerCase();
+  const status = String(orderLike?.payment?.status || "").toLowerCase();
+  if (method === "razorpay") {
+    return ["paid", "authorized", "captured", "settled"].includes(status);
+  }
+  return true;
+}
+
+function assertOrderIsActive(order) {
+  const status = String(order.orderStatus || "");
+  if (status.startsWith("cancelled")) throw new ValidationError("This order has been cancelled");
+  if (status === "delivered") throw new ValidationError("Order already delivered");
+}
+
 /**
  * Fire-and-forget BullMQ enqueue for order lifecycle events.
  * Never blocks API response; failures are logged only.
  */
-function enqueueOrderEvent(action, payload = {}) {
+function enqueueOrderEvent(action, payload = {}, options = {}) {
     try {
-        void addOrderJob({ action, ...payload }).catch((err) => {
+        void addOrderJob({ action, ...payload }, options).catch((err) => {
             logger.warn(`BullMQ enqueue order event failed: ${action} - ${err?.message || err}`);
         });
     } catch (err) {
@@ -86,7 +144,7 @@ function sanitizeOrderForExternal(orderDoc) {
 
 function emitDeliveryDropOtpToUser(order, plainOtp) {
   try {
-    const io = getIO();
+    const io = getSocket();
     if (!io || !plainOtp || !order?.userId) return;
     io.to(rooms.user(order.userId)).emit("delivery_drop_otp", {
       orderMongoId: order._id?.toString?.(),
@@ -222,25 +280,14 @@ function normalizeOrderItems(items = [], fallbackOrderType = "food") {
   });
 }
 
-function getPointLatLng(locationLike) {
-  const coords = locationLike?.coordinates;
-  if (!Array.isArray(coords) || coords.length !== 2) return null;
-  const [lng, lat] = coords;
-  if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) return null;
-  return { lat: Number(lat), lng: Number(lng) };
-}
-
-function angleBetweenPickupVectors(userPoint, firstPoint, secondPoint) {
-  if (!userPoint || !firstPoint || !secondPoint) return null;
-  const v1x = Number(firstPoint.lng) - Number(userPoint.lng);
-  const v1y = Number(firstPoint.lat) - Number(userPoint.lat);
-  const v2x = Number(secondPoint.lng) - Number(userPoint.lng);
-  const v2y = Number(secondPoint.lat) - Number(userPoint.lat);
-  const mag1 = Math.hypot(v1x, v1y);
-  const mag2 = Math.hypot(v2x, v2y);
-  if (mag1 === 0 || mag2 === 0) return 0;
-  const cosine = Math.min(1, Math.max(-1, (v1x * v2x + v1y * v2y) / (mag1 * mag2)));
-  return Math.acos(cosine) * (180 / Math.PI);
+/** Food and quick items are always ordered separately. */
+function resolveOrderType(items) {
+  const hasFood = items.some((item) => item.type === "food");
+  const hasQuick = items.some((item) => item.type === "quick");
+  if (hasFood && hasQuick) {
+    throw new ValidationError("Food and quick items cannot be in one order. Please order them separately.");
+  }
+  return hasQuick ? "quick" : "food";
 }
 
 async function fetchPickupSourcesByType(items = []) {
@@ -318,101 +365,6 @@ function buildPickupPointsFromItems(items = [], sourceMap = new Map()) {
   return [...grouped.values()];
 }
 
-async function evaluateCombinedPickupEligibility(pickupPoints = [], deliveryAddress) {
-  const foodPickup = pickupPoints.find((point) => point.pickupType === "food");
-  const quickPickup = pickupPoints.find((point) => point.pickupType === "quick");
-  const foodPoint = getPointLatLng(foodPickup?.location);
-  const quickPoint = getPointLatLng(quickPickup?.location);
-  const userPoint = getPointLatLng(deliveryAddress?.location);
-  if (!foodPoint || !quickPoint || !userPoint) {
-    return {
-      eligible: false,
-      pickupDistanceKm: null,
-      sameDirection: false,
-      reason: "Pickup or delivery coordinates are unavailable",
-    };
-  }
-
-  // Fetch dynamic settings
-  const feeDoc = await FoodFeeSettings.findOne({ isActive: true }).sort({ createdAt: -1 }).lean();
-  const distLimit = feeDoc?.mixedOrderDistanceLimit ?? 2;
-  const angleLimit = feeDoc?.mixedOrderAngleLimit ?? 35;
-
-  const pickupDistanceKm = haversineKm(foodPoint.lat, foodPoint.lng, quickPoint.lat, quickPoint.lng);
-  const angle = angleBetweenPickupVectors(userPoint, foodPoint, quickPoint);
-  
-  // If pickups are very close to each other (e.g. < 200m), they are definitely in the same direction for practical purposes
-  const isVeryClose = pickupDistanceKm <= 0.2;
-  const sameDirection = isVeryClose || (angle == null ? false : angle <= angleLimit);
-  
-  const eligible = pickupDistanceKm <= distLimit && sameDirection;
-  return {
-    eligible,
-    distanceLimitKm: Number(distLimit),
-    angleLimitDeg: Number(angleLimit),
-    pickupDistanceKm: Number.isFinite(pickupDistanceKm) ? Number(pickupDistanceKm.toFixed(2)) : null,
-    sameDirection,
-    reason: eligible
-      ? "Pickups are close and aligned for a shared rider"
-      : pickupDistanceKm > distLimit
-        ? `Pickups are more than ${distLimit} km apart`
-        : `Pickups are not in the same direction (exceeds ${angleLimit}° deviation)`,
-  };
-}
-
-async function listNearbyPartnersForPoint(point, { maxKm = 15, limit = 5 } = {}) {
-  const latLng = getPointLatLng(point?.location);
-  if (!latLng) {
-    const fallbackPartners = await FoodDeliveryPartner.find({
-      status: "approved",
-      availabilityStatus: "online",
-    })
-      .select("_id")
-      .limit(Math.max(1, limit))
-      .lean();
-
-    return fallbackPartners.map((partner) => ({
-      partnerId: partner._id,
-      distanceKm: null,
-    }));
-  }
-
-  const partners = await FoodDeliveryPartner.find({
-    status: "approved",
-    availabilityStatus: "online",
-    lastLat: { $exists: true, $ne: null },
-    lastLng: { $exists: true, $ne: null },
-  })
-    .select("_id lastLat lastLng")
-    .lean();
-
-  const nearbyPartners = partners
-    .map((partner) => ({
-      partnerId: partner._id,
-      distanceKm: haversineKm(latLng.lat, latLng.lng, partner.lastLat, partner.lastLng),
-    }))
-    .filter((partner) => Number.isFinite(partner.distanceKm) && partner.distanceKm <= maxKm)
-    .sort((a, b) => a.distanceKm - b.distanceKm)
-    .slice(0, Math.max(1, limit));
-
-  if (nearbyPartners.length > 0) {
-    return nearbyPartners;
-  }
-
-  const fallbackPartners = await FoodDeliveryPartner.find({
-    status: "approved",
-    availabilityStatus: "online",
-  })
-    .select("_id")
-    .limit(Math.max(1, limit))
-    .lean();
-
-  return fallbackPartners.map((partner) => ({
-    partnerId: partner._id,
-    distanceKm: null,
-  }));
-}
-
 function pushStatusHistory(order, { byRole, byId, from, to, note = "" }) {
   order.statusHistory.push({
     at: new Date(),
@@ -450,20 +402,7 @@ function toIdString(value) {
   return value?._id?.toString?.() || value?.toString?.() || "";
 }
 
-function isSplitDispatchOrder(order) {
-  return (
-    order?.orderType === "mixed" &&
-    ["split", "express_split"].includes(String(order?.dispatchPlan?.strategy || ""))
-  );
-}
-
-function isExpressSplitDispatchOrder(order) {
-  return (
-    order?.orderType === "mixed" &&
-    String(order?.dispatchPlan?.strategy || "") === "express_split"
-  );
-}
-
+/** Only old two-rider orders have riders on their legs; new orders always have a single rider. */
 function getAssignedDispatchLeg(order, deliveryPartnerId) {
   const partnerId = toIdString(deliveryPartnerId);
   if (!partnerId) return null;
@@ -482,187 +421,6 @@ function isOrderAssignedToDeliveryPartner(order, deliveryPartnerId) {
   if (wholeOrderPartnerId === partnerId) return true;
 
   return Boolean(getAssignedDispatchLeg(order, deliveryPartnerId));
-}
-
-function filterOrderItemsForLeg(order, leg) {
-  const items = Array.isArray(order?.items) ? order.items : [];
-  if (!leg?.legId) return items;
-  const targetLegId = String(leg.legId);
-  return items.filter(
-    (item) => `${item?.type || item?.orderType}:${item?.sourceId}` === targetLegId,
-  );
-}
-
-function getEligibleDispatchLegs(order, deliveryPartnerId) {
-  const partnerId = toIdString(deliveryPartnerId);
-  if (!partnerId) return [];
-  const existingAssignedLeg = getAssignedDispatchLeg(order, deliveryPartnerId);
-  if (isExpressSplitDispatchOrder(order) && existingAssignedLeg) {
-    return [];
-  }
-  return (order?.dispatchPlan?.legs || [])
-    .filter((leg) => !toIdString(leg?.deliveryPartnerId))
-    .filter((leg) =>
-      (leg?.partnerCandidates || []).some(
-        (candidate) => toIdString(candidate?.partnerId) === partnerId,
-      ),
-    )
-    .map((leg) => {
-      const candidate = (leg?.partnerCandidates || []).find(
-        (entry) => toIdString(entry?.partnerId) === partnerId,
-      );
-      return {
-        ...leg,
-        candidateDistanceKm: Number.isFinite(candidate?.distanceKm)
-          ? candidate.distanceKm
-          : null,
-      };
-    });
-}
-
-function sortDispatchLegsByCandidateDistance(legs = []) {
-  return [...legs].sort((a, b) => {
-    const aDistance = Number.isFinite(a?.candidateDistanceKm)
-      ? a.candidateDistanceKm
-      : Number.POSITIVE_INFINITY;
-    const bDistance = Number.isFinite(b?.candidateDistanceKm)
-      ? b.candidateDistanceKm
-      : Number.POSITIVE_INFINITY;
-    return aDistance - bDistance;
-  });
-}
-
-async function claimSplitDispatchLegAtomically(order, deliveryPartnerId, requestedLegId = "") {
-  const partnerId = new mongoose.Types.ObjectId(deliveryPartnerId);
-  const partnerIdString = partnerId.toString();
-  const orderLegs = Array.isArray(order?.dispatchPlan?.legs) ? order.dispatchPlan.legs : [];
-  const existingLeg = getAssignedDispatchLeg(order, deliveryPartnerId);
-  const trimmedRequestedLegId = String(requestedLegId || "").trim();
-  const requestedLeg = trimmedRequestedLegId
-    ? orderLegs.find((leg) => String(leg?.legId || "") === trimmedRequestedLegId)
-    : null;
-
-  if (
-    isExpressSplitDispatchOrder(order) &&
-    existingLeg &&
-    trimmedRequestedLegId &&
-    existingLeg.legId !== trimmedRequestedLegId
-  ) {
-    throw new ValidationError(
-      "Express mixed delivery assigns separate riders per pickup leg",
-    );
-  }
-
-  if (requestedLeg && !existingLeg) {
-    const legOwnerId = toIdString(requestedLeg?.deliveryPartnerId);
-    if (legOwnerId && legOwnerId !== partnerIdString) {
-      throw new ForbiddenError("This dispatch leg is already claimed by another rider");
-    }
-
-    const eligibleForRequestedLeg = (requestedLeg?.partnerCandidates || []).some(
-      (candidate) => toIdString(candidate?.partnerId) === partnerIdString,
-    );
-
-    if (!legOwnerId && !eligibleForRequestedLeg) {
-      throw new ForbiddenError("This dispatch leg is not available for this rider");
-    }
-  }
-
-  if (existingLeg) {
-    const updatedOrder = await FoodOrder.findById(order._id);
-    return {
-      updatedOrder,
-      claimedLegId: existingLeg.legId,
-    };
-  }
-
-  const eligibleLegs = sortDispatchLegsByCandidateDistance(
-    getEligibleDispatchLegs(order, deliveryPartnerId),
-  );
-  const candidateLegIds = trimmedRequestedLegId
-    ? [trimmedRequestedLegId]
-    : eligibleLegs.map((leg) => String(leg?.legId || "")).filter(Boolean);
-
-  if (!candidateLegIds.length) {
-    throw new ValidationError("No dispatch leg is currently available for this rider");
-  }
-
-  for (const legId of candidateLegIds) {
-    const claimQuery = {
-      _id: order._id,
-      orderStatus: {
-        $in: ["confirmed", "preparing", "ready_for_pickup", "picked_up"],
-      },
-      dispatchPlan: {
-        $exists: true,
-      },
-      "dispatchPlan.legs": {
-        $elemMatch: {
-          legId,
-          deliveryPartnerId: null,
-          partnerCandidates: {
-            $elemMatch: {
-              partnerId,
-            },
-          },
-        },
-      },
-    };
-
-    if (isExpressSplitDispatchOrder(order)) {
-      claimQuery["dispatchPlan.legs.deliveryPartnerId"] = { $ne: partnerId };
-    }
-
-    const claimUpdate = {
-      $set: {
-        "dispatchPlan.legs.$[target].deliveryPartnerId": partnerId,
-        "dispatchPlan.legs.$[target].assignedAt": new Date(),
-        "dispatch.assignedAt": order?.dispatch?.assignedAt || new Date(),
-      },
-    };
-
-    const claimOptions = {
-      arrayFilters: [
-        {
-          "target.legId": legId,
-          "target.deliveryPartnerId": null,
-        },
-      ],
-    };
-
-    if (isExpressSplitDispatchOrder(order)) {
-      claimUpdate.$pull = {
-        "dispatchPlan.legs.$[other].partnerCandidates": {
-          partnerId,
-        },
-      };
-      claimOptions.arrayFilters.push({
-        "other.legId": { $ne: legId },
-      });
-    }
-
-    const claimResult = await FoodOrder.updateOne(claimQuery, claimUpdate, claimOptions);
-    if (claimResult?.modifiedCount > 0) {
-      const updatedOrder = await FoodOrder.findById(order._id);
-      return {
-        updatedOrder,
-        claimedLegId: legId,
-      };
-    }
-  }
-
-  throw new ValidationError("No dispatch leg is currently available for this rider");
-}
-
-function reorderPickupPointsForLeg(order, legId) {
-  const pickupPoints = Array.isArray(order?.pickupPoints) ? [...order.pickupPoints] : [];
-  if (!legId || pickupPoints.length <= 1) return pickupPoints;
-  const selectedIndex = pickupPoints.findIndex(
-    (point) => `${point?.pickupType}:${point?.sourceId}` === legId,
-  );
-  if (selectedIndex <= 0) return pickupPoints;
-  const [selectedPoint] = pickupPoints.splice(selectedIndex, 1);
-  return [selectedPoint, ...pickupPoints];
 }
 
 export async function populateQuickOrderSellers(orders) {
@@ -797,66 +555,14 @@ export async function populateQuickOrderSellers(orders) {
   return orders;
 }
 
-function buildDeliveryOrderView(orderDoc, deliveryPartnerId, options = {}) {
+function buildDeliveryOrderView(orderDoc, deliveryPartnerId) {
   const order = normalizeOrderForClient(orderDoc);
-  const assignedLeg =
-    options.assignedDispatchLeg ||
-    getAssignedDispatchLeg(orderDoc, deliveryPartnerId);
-  const offeredLeg =
-    options.dispatchLeg ||
-    assignedLeg ||
-    getEligibleDispatchLegs(orderDoc, deliveryPartnerId)[0] ||
-    null;
-
-  const activeLeg = assignedLeg || offeredLeg;
   order.orderMongoId =
     orderDoc?._id?.toString?.() || order?._id?.toString?.() || toIdString(order?._id);
   order.orderId = order?.orderId || order?.order_id || order.orderMongoId;
 
-  if (activeLeg) {
-    const legDeliveryFee = Number(activeLeg?.deliveryFee || 0);
-    const legRiderEarning = Number(activeLeg?.riderEarning || 0);
-    order.dispatchOfferType = isSplitDispatchOrder(orderDoc) ? "split_leg" : "single";
-    if (isSplitDispatchOrder(orderDoc)) {
-      order.deliveryFee = legDeliveryFee;
-      order.riderEarning = legRiderEarning;
-      order.earnings = legRiderEarning || legDeliveryFee || 0;
-    }
-    order.dispatchLeg = {
-      legId: activeLeg.legId,
-      pickupType: activeLeg.pickupType,
-      sourceId: activeLeg.sourceId,
-      sourceName: activeLeg.sourceName || "",
-      deliveryFee: legDeliveryFee,
-      riderEarning: legRiderEarning,
-      candidateDistanceKm: Number.isFinite(activeLeg?.candidateDistanceKm)
-        ? activeLeg.candidateDistanceKm
-        : null,
-      assignedAt: activeLeg.assignedAt || null,
-      deliveryPartnerId: activeLeg.deliveryPartnerId || null,
-    };
-    if (isSplitDispatchOrder(orderDoc)) {
-      order.items = filterOrderItemsForLeg(orderDoc, activeLeg);
-      order.pickupPoints = reorderPickupPointsForLeg(orderDoc, activeLeg.legId).filter(
-        (point) => `${point?.pickupType}:${point?.sourceId}` === activeLeg.legId,
-      );
-    } else {
-      order.pickupPoints = reorderPickupPointsForLeg(orderDoc, activeLeg.legId);
-    }
-  }
-
-  if (assignedLeg) {
-    order.assignedDispatchLeg = {
-      legId: assignedLeg.legId,
-      pickupType: assignedLeg.pickupType,
-      sourceId: assignedLeg.sourceId,
-      sourceName: assignedLeg.sourceName || "",
-      assignedAt: assignedLeg.assignedAt || null,
-      deliveryPartnerId: assignedLeg.deliveryPartnerId || null,
-    };
-    order.deliveryPartnerId = assignedLeg.deliveryPartnerId || order.deliveryPartnerId || null;
-  }
-
+  const assignedLeg = getAssignedDispatchLeg(orderDoc, deliveryPartnerId);
+  if (assignedLeg) order.deliveryPartnerId = assignedLeg.deliveryPartnerId;
   return order;
 }
 
@@ -960,50 +666,18 @@ function buildDeliverySocketPayload(orderDoc, restaurantDoc = null) {
   };
 }
 
-function buildSplitLegSocketPayload(orderDoc, leg, restaurantDoc = null) {
-  const basePayload = buildDeliverySocketPayload(orderDoc, restaurantDoc);
-  const legId = String(leg?.legId || "");
-  const legDeliveryFee = Number(leg?.deliveryFee || 0);
-  const legRiderEarning = Number(leg?.riderEarning || 0);
-
-  return {
-    ...basePayload,
-    dispatchOfferType: "split_leg",
-    deliveryFee: legDeliveryFee,
-    riderEarning: legRiderEarning,
-    earnings: legRiderEarning || legDeliveryFee || 0,
-    dispatchLeg: {
-      legId,
-      pickupType: leg?.pickupType || "",
-      sourceId: leg?.sourceId || "",
-      sourceName: leg?.sourceName || "",
-      deliveryFee: legDeliveryFee,
-      riderEarning: legRiderEarning,
-      candidateDistanceKm: null,
-      assignedAt: leg?.assignedAt || null,
-      deliveryPartnerId: leg?.deliveryPartnerId || null,
-    },
-    items: filterOrderItemsForLeg(orderDoc, leg),
-    pickupPoints: reorderPickupPointsForLeg(orderDoc, legId).filter(
-      (point) => `${point?.pickupType}:${point?.sourceId}` === legId,
-    ),
-  };
-}
-
 function emitOrderClaimedToOtherPartners(order, {
   acceptedBy,
-  legId = "",
   candidatePartnerIds = [],
 } = {}) {
   try {
-    const io = getIO();
+    const io = getSocket();
     if (!io) return;
 
     const acceptedById = toIdString(acceptedBy);
     const payload = {
       orderId: String(order?.orderId || ""),
       orderMongoId: order?._id?.toString?.() || "",
-      legId: String(legId || "").trim(),
       claimedBy: acceptedById,
     };
 
@@ -1039,7 +713,7 @@ async function notifyRestaurantNewOrder(orderDoc) {
     if (!orderDoc || !canExposeOrderToRestaurant(orderDoc)) return;
     if (orderDoc.orderStatus === "scheduled") return;
 
-    const io = getIO();
+    const io = getSocket();
     if (io) {
       const payload = {
         ...orderDoc.toObject(),
@@ -1090,7 +764,7 @@ function buildSellerOrderAddress(deliveryAddress) {
   };
 }
 
-function buildSellerOrdersFromParent(orderDoc, { customerName = "", customerPhone = "" } = {}) {
+async function buildSellerOrdersFromParent(orderDoc, { customerName = "", customerPhone = "" } = {}) {
   const order = orderDoc?.toObject ? orderDoc.toObject() : orderDoc || {};
   const quickItems = Array.isArray(order.items)
     ? order.items.filter((item) => item?.type === "quick")
@@ -1102,6 +776,7 @@ function buildSellerOrdersFromParent(orderDoc, { customerName = "", customerPhon
     0,
   );
   const totalDeliveryFee = Number(order?.pricing?.deliveryFee || 0);
+  const isAwaitingPayment = !isPaymentReady(order);
   const sellerBuckets = new Map();
 
   for (const item of quickItems) {
@@ -1111,7 +786,7 @@ function buildSellerOrdersFromParent(orderDoc, { customerName = "", customerPhon
     sellerBuckets.get(sellerId).push(item);
   }
 
-  return Array.from(sellerBuckets.entries()).map(([sellerId, sellerItems]) => {
+  return Promise.all(Array.from(sellerBuckets.entries()).map(async ([sellerId, sellerItems]) => {
     const sellerSubtotal = sellerItems.reduce(
       (sum, item) => sum + Number(item?.price || 0) * Number(item?.quantity || 0),
       0,
@@ -1120,6 +795,7 @@ function buildSellerOrdersFromParent(orderDoc, { customerName = "", customerPhon
       quickSubtotal > 0
         ? Number(((totalDeliveryFee * sellerSubtotal) / quickSubtotal).toFixed(2))
         : 0;
+    const { commissionAmount } = await getSellerCommissionSnapshot(sellerId, sellerSubtotal);
 
     return {
       orderType: order.orderType === "mixed" ? "mixed" : "quick",
@@ -1143,10 +819,12 @@ function buildSellerOrdersFromParent(orderDoc, { customerName = "", customerPhon
       })),
       pricing: {
         subtotal: sellerSubtotal,
+        commission: commissionAmount,
         total: sellerSubtotal + allocatedDeliveryFee,
+        receivable: Math.max(0, Number((sellerSubtotal - commissionAmount).toFixed(2))),
       },
-      status: "pending",
-      workflowStatus: "SELLER_PENDING",
+      status: isAwaitingPayment ? "created" : "pending",
+      workflowStatus: isAwaitingPayment ? "PENDING_PAYMENT" : "SELLER_PENDING",
       sellerPendingExpiresAt: new Date(Date.now() + 2 * 60 * 1000),
       address: buildSellerOrderAddress(order.deliveryAddress),
       payment: {
@@ -1155,11 +833,12 @@ function buildSellerOrdersFromParent(orderDoc, { customerName = "", customerPhon
           : "online",
       },
     };
-  });
+  }));
 }
 
+/** Creates the seller legs. Existing legs are left as they are, so a retry never resets a seller's progress. */
 async function upsertSellerOrdersForParent(orderDoc, options = {}) {
-  const sellerOrders = buildSellerOrdersFromParent(orderDoc, options);
+  const sellerOrders = await buildSellerOrdersFromParent(orderDoc, options);
   if (!sellerOrders.length) return [];
 
   return Promise.all(
@@ -1169,7 +848,7 @@ async function upsertSellerOrdersForParent(orderDoc, options = {}) {
           sellerId: sellerOrder.sellerId,
           orderId: sellerOrder.orderId,
         },
-        { $set: sellerOrder },
+        { $setOnInsert: sellerOrder },
         {
           upsert: true,
           new: true,
@@ -1180,12 +859,28 @@ async function upsertSellerOrdersForParent(orderDoc, options = {}) {
   );
 }
 
+/** Hands legs that were waiting for an online payment over to their sellers. */
+async function releaseSellerOrdersAfterPayment(orderDoc) {
+  await upsertSellerOrdersForParent(orderDoc);
+  await SellerOrder.updateMany(
+    { parentOrderId: orderDoc._id, status: "created" },
+    {
+      $set: {
+        status: "pending",
+        workflowStatus: "SELLER_PENDING",
+        sellerPendingExpiresAt: new Date(Date.now() + 2 * 60 * 1000),
+      },
+    },
+  );
+  return SellerOrder.find({ parentOrderId: orderDoc._id, status: "pending" }).lean();
+}
+
 async function notifySellerNewOrders(orderDoc, sellerOrders = []) {
   try {
     if (!orderDoc || !canExposeOrderToRestaurant(orderDoc) || !sellerOrders.length) return;
     if (orderDoc.orderStatus === "scheduled") return;
 
-    const io = getIO();
+    const io = getSocket();
     for (const sellerOrder of sellerOrders) {
       if (!sellerOrder?.sellerId) continue;
       const payload = {
@@ -1238,7 +933,7 @@ async function notifySellerNewOrders(orderDoc, sellerOrders = []) {
  * Synchronize cancellation of all seller-specific order legs associated with a parent order.
  * Triggers status updates and real-time socket notifications to sellers.
  */
-async function cancelSellerOrdersForParent(orderDoc, reason = "Parent order cancelled") {
+export async function cancelSellerOrdersForParent(orderDoc, reason = "Parent order cancelled") {
   try {
     const parentId = orderDoc._id;
     // Find active seller order legs (not yet delivered or already cancelled)
@@ -1277,7 +972,7 @@ async function cancelSellerOrdersForParent(orderDoc, reason = "Parent order canc
  */
 async function notifySellerOrderCancelled(orderDoc, sellerOrders, reason) {
   try {
-    const io = getIO();
+    const io = getSocket();
     for (const sellerOrder of sellerOrders) {
       const sellerId = sellerOrder.sellerId?.toString?.() || sellerOrder.sellerId;
       
@@ -1389,187 +1084,9 @@ async function listNearbyOnlineDeliveryPartners(
   return { restaurant, partners: picked };
 }
 
-async function refreshSplitDispatchLegCandidates(order) {
-  if (!isSplitDispatchOrder(order)) return false;
-
-  const assignedPartnerIds = new Set(
-    (order.dispatchPlan?.legs || [])
-      .map((leg) => toIdString(leg?.deliveryPartnerId))
-      .filter(Boolean),
-  );
-
-  let changed = false;
-  for (const leg of order.dispatchPlan?.legs || []) {
-    if (toIdString(leg?.deliveryPartnerId)) continue;
-
-    const pickupPoint = (order.pickupPoints || []).find(
-      (point) => `${point?.pickupType}:${point?.sourceId}` === leg.legId,
-    );
-    if (!pickupPoint) continue;
-
-    const candidates = await listNearbyPartnersForPoint(pickupPoint);
-    const nextCandidates = candidates.filter((candidate) => {
-      const candidateId = toIdString(candidate?.partnerId);
-      if (!candidateId) return false;
-      if (
-        isExpressSplitDispatchOrder(order) &&
-        assignedPartnerIds.has(candidateId)
-      ) {
-        return false;
-      }
-      return true;
-    });
-
-    const previousSerialized = JSON.stringify(
-      (leg.partnerCandidates || []).map((candidate) => ({
-        partnerId: toIdString(candidate?.partnerId),
-        distanceKm: candidate?.distanceKm == null
-          ? null
-          : Number(candidate.distanceKm),
-      })),
-    );
-    const nextSerialized = JSON.stringify(
-      nextCandidates.map((candidate) => ({
-        partnerId: toIdString(candidate?.partnerId),
-        distanceKm: candidate?.distanceKm == null
-          ? null
-          : Number(candidate.distanceKm),
-      })),
-    );
-
-    if (previousSerialized !== nextSerialized) {
-      leg.partnerCandidates = nextCandidates;
-      changed = true;
-    }
-  }
-
-  return changed;
-}
-
-async function notifySplitDispatchOffers(order, { restaurantDoc = null } = {}) {
-  if (!order || !isSplitDispatchOrder(order)) return;
-
-  const refreshed = await refreshSplitDispatchLegCandidates(order);
-  if (refreshed) {
-    await order.save();
-  }
-
-  const io = getIO();
-  const restaurant =
-    restaurantDoc ||
-    (order.restaurantId
-      ? await FoodRestaurant.findById(order.restaurantId)
-          .select("restaurantName location addressLine1 area city state")
-          .lean()
-      : null);
-
-  const pushTargets = [];
-  const targetedPartnerIds = new Set();
-  const maxCandidatesPerLeg = isExpressSplitDispatchOrder(order) ? 3 : 5;
-  const openLegs = (order.dispatchPlan?.legs || []).filter(
-    (leg) => !toIdString(leg?.deliveryPartnerId),
-  );
-  const distinctOpenCandidateIds = new Set(
-    openLegs.flatMap((leg) =>
-      (Array.isArray(leg?.partnerCandidates) ? leg.partnerCandidates : [])
-        .map((candidate) => toIdString(candidate?.partnerId))
-        .filter(Boolean),
-    ),
-  );
-  const canEnforceDistinctExpressTargets =
-    isExpressSplitDispatchOrder(order) &&
-    distinctOpenCandidateIds.size >= openLegs.length;
-
-  for (const leg of order.dispatchPlan?.legs || []) {
-    if (toIdString(leg?.deliveryPartnerId)) continue;
-
-    const legPayload = buildSplitLegSocketPayload(order, leg, restaurant);
-    const candidatePool = Array.isArray(leg.partnerCandidates)
-      ? [...leg.partnerCandidates]
-      : [];
-    const uniqueCandidates = candidatePool.filter(
-      (candidate) => !targetedPartnerIds.has(toIdString(candidate?.partnerId)),
-    );
-    const duplicateCandidates = candidatePool.filter((candidate) =>
-      targetedPartnerIds.has(toIdString(candidate?.partnerId)),
-    );
-    const candidatesToNotify = isExpressSplitDispatchOrder(order)
-      ? (
-          canEnforceDistinctExpressTargets
-            ? uniqueCandidates
-            : [...uniqueCandidates, ...duplicateCandidates]
-        ).slice(0, maxCandidatesPerLeg)
-      : candidatePool.slice(0, maxCandidatesPerLeg);
-
-    for (const candidate of candidatesToNotify) {
-      const partnerId = toIdString(candidate?.partnerId);
-      if (!partnerId) continue;
-      targetedPartnerIds.add(partnerId);
-
-      if (io) {
-        io.to(rooms.delivery(partnerId)).emit("new_order_available", {
-          ...legPayload,
-          pickupDistanceKm: candidate?.distanceKm ?? null,
-          dispatchLeg: {
-            ...legPayload.dispatchLeg,
-            candidateDistanceKm: candidate?.distanceKm ?? null,
-          },
-        });
-        io.to(rooms.delivery(partnerId)).emit("play_notification_sound", {
-          orderId: legPayload.orderId,
-          orderMongoId: legPayload.orderMongoId,
-          legId: leg.legId,
-        });
-      }
-
-      pushTargets.push({
-        ownerType: "DELIVERY_PARTNER",
-        ownerId: partnerId,
-      });
-    }
-  }
-
-  if (pushTargets.length) {
-    await notifyOwnersSafely(pushTargets, {
-      title: "New mixed pickup available",
-      body: `Order ${order.orderId} has a nearby pickup leg available for delivery.`,
-      data: {
-        type: "new_order_available",
-        orderId: order.orderId,
-        orderMongoId: order._id?.toString?.() || "",
-        link: "/delivery",
-      },
-    });
-  }
-}
-
-export async function notifySplitDispatchOffersForOrder(orderId) {
-  const identity = buildOrderIdentityFilter(orderId);
-  if (!identity) {
-    throw new ValidationError("Order id required");
-  }
-
-  const order = await FoodOrder.findOne(identity);
-  if (!order) {
-    throw new NotFoundError("Order not found");
-  }
-
-  if (!isSplitDispatchOrder(order)) {
-    throw new ValidationError("Order is not configured for split dispatch");
-  }
-
-  const activeStatuses = ["confirmed", "preparing", "ready_for_pickup", "ready"];
-  if (!activeStatuses.includes(String(order.orderStatus || "").toLowerCase())) {
-    throw new ValidationError(`Cannot notify riders for order in status: ${order.orderStatus}`);
-  }
-
-  await notifySplitDispatchOffers(order);
-  return { success: true };
-}
-
 /** Triggered by BullMQ 15 minutes before scheduledAt. */
 export async function processScheduledOrderNotification(orderMongoId) {
-  const order = await FoodOrder.findById(orderMongoId);
+  let order = await FoodOrder.findById(orderMongoId);
   if (!order) return { success: false, reason: "Order not found" };
 
   // If order was cancelled or already confirmed, skip
@@ -1578,14 +1095,10 @@ export async function processScheduledOrderNotification(orderMongoId) {
   }
 
   // Update status to 'placed' (which is the state for orders waiting restaurant action)
-  order.orderStatus = "placed";
-  pushStatusHistory(order, {
+  order = await claimOrderStatus(order, "placed", {
     byRole: "SYSTEM",
-    from: "scheduled",
-    to: "placed",
     note: "Scheduled order activated for restaurant review (15m window reached)",
   });
-  await order.save();
 
   // Now trigger the actual notifications
   await notifyRestaurantNewOrder(order);
@@ -1598,6 +1111,24 @@ export async function processScheduledOrderNotification(orderMongoId) {
   }
 
   return { success: true };
+}
+
+/** Safety net for when the queue is off or lost a job: activates scheduled orders that are due. */
+export async function activateDueScheduledOrders() {
+  const due = await FoodOrder.find({
+    orderStatus: "scheduled",
+    scheduledAt: { $lte: new Date(Date.now() + SCHEDULED_ORDER_LEAD_MS) },
+    $or: [{ "payment.method": { $ne: "razorpay" } }, { "payment.status": "paid" }],
+  })
+    .select("_id")
+    .limit(100)
+    .lean();
+  for (const { _id } of due) {
+    await processScheduledOrderNotification(_id).catch((err) =>
+      logger.warn(`Scheduled order ${_id} not activated: ${err?.message || err}`),
+    );
+  }
+  return due.length;
 }
 
 // ----- Settings -----
@@ -1651,14 +1182,7 @@ export async function calculateOrder(userId, dto) {
     }
   }
 
-  const hasFoodItems = items.some((item) => item.type === "food");
-  const hasQuickItems = items.some((item) => item.type === "quick");
-  const orderType =
-    hasFoodItems && hasQuickItems
-      ? "mixed"
-      : hasQuickItems
-        ? "quick"
-        : "food";
+  const orderType = resolveOrderType(items);
   const subtotal = items.reduce(
     (sum, it) => sum + (Number(it.price) || 0) * (Number(it.quantity) || 1),
     0,
@@ -1675,8 +1199,6 @@ export async function calculateOrder(userId, dto) {
     freeDeliveryThreshold: 149,
     platformFee: 5,
     gstRate: 5,
-    mixedOrderDistanceLimit: 2,
-    mixedOrderAngleLimit: 35
   };
 
   const feeSettings = {
@@ -1689,20 +1211,9 @@ export async function calculateOrder(userId, dto) {
   feeSettings.gstRate = Number(feeSettings.gstRate ?? defaultFeeSettings.gstRate);
   feeSettings.deliveryFee = Number(feeSettings.deliveryFee ?? defaultFeeSettings.deliveryFee);
   feeSettings.freeDeliveryThreshold = Number(feeSettings.freeDeliveryThreshold ?? defaultFeeSettings.freeDeliveryThreshold);
-  feeSettings.mixedOrderDistanceLimit = Number(feeSettings.mixedOrderDistanceLimit ?? defaultFeeSettings.mixedOrderDistanceLimit);
-  feeSettings.mixedOrderAngleLimit = Number(feeSettings.mixedOrderAngleLimit ?? defaultFeeSettings.mixedOrderAngleLimit);
 
   const sourceMap = await fetchPickupSourcesByType(items);
   const pickupPoints = buildPickupPointsFromItems(items, sourceMap);
-  const eligibility =
-    orderType === "mixed"
-      ? await evaluateCombinedPickupEligibility(pickupPoints, dto.address)
-      : {
-          eligible: false,
-          pickupDistanceKm: null,
-          sameDirection: false,
-          reason: "",
-        };
   const deliveryZone = await checkDeliveryZone(sourceMap, dto.address);
 
   if (orderType === "quick") {
@@ -1752,17 +1263,6 @@ export async function calculateOrder(userId, dto) {
     throw new ValidationError("Restaurant not available");
   if (primaryRestaurant.isAcceptingOrders === false)
     throw new ValidationError("Restaurant is currently offline and not accepting orders");
-
-  const inactiveQuickSource = [...sourceMap.values()].find(
-    (source) =>
-      source.type === "quick" &&
-      !["approved", "active"].includes(String(source.status || "").toLowerCase()),
-  );
-  if (inactiveQuickSource) {
-    throw new ValidationError(
-      `${inactiveQuickSource.sourceName || "Quick store"} is not available`,
-    );
-  }
 
   const packagingFee = 0;
   const platformFee = feeSettings.platformFee;
@@ -1889,77 +1389,26 @@ export async function calculateOrder(userId, dto) {
       }
     }
   }
-  const quickDeliveryFee = orderType === "mixed"
-    ? Number(feeSettings.deliveryFee || 25)
-    : 0;
-  const normalDeliveryFee =
-    orderType === "mixed" ? Math.max(deliveryFee, quickDeliveryFee) : deliveryFee;
-  const expressDeliveryFee =
-    orderType === "mixed" ? deliveryFee + quickDeliveryFee : deliveryFee;
-  const selectedDeliveryFee =
-    orderType === "mixed" ? normalDeliveryFee : deliveryFee;
   const total = Math.max(
     0,
-    subtotal + packagingFee + selectedDeliveryFee + platformFee + tax - discount,
+    subtotal + packagingFee + deliveryFee + platformFee + tax - discount,
   );
-  const deliveryOptions =
-    orderType === "mixed" && eligibility.eligible
-      ? [
-          {
-            code: "normal",
-            label: "Normal delivery",
-            deliveryFee: normalDeliveryFee,
-            total: Math.max(
-              0,
-              subtotal +
-                packagingFee +
-                normalDeliveryFee +
-                platformFee +
-                tax -
-                discount,
-            ),
-            riderCount: 1,
-          },
-          {
-            code: "express",
-            label: "Express delivery",
-            deliveryFee: expressDeliveryFee,
-            total: Math.max(
-              0,
-              subtotal +
-                packagingFee +
-                expressDeliveryFee +
-                platformFee +
-                tax -
-                discount,
-            ),
-            riderCount: 2,
-          },
-        ]
-      : [];
   return {
     pricing: {
       subtotal,
       tax,
       packagingFee,
-      deliveryFee: selectedDeliveryFee,
+      deliveryFee,
       platformFee,
       discount,
       total,
       currency: "INR",
-        couponCode: appliedCoupon?.code || codeRaw || null,
-        appliedCoupon,
-        deliveryOptions,
-        pickupDistanceKm: eligibility.pickupDistanceKm,
-        combinedPickupEligible: eligibility.eligible,
-        mixedOrderDistanceLimit: eligibility.distanceLimitKm,
-        mixedOrderAngleLimit: eligibility.angleLimitDeg,
-        sameDirection: eligibility.sameDirection,
-        eligibilityReason: eligibility.reason,
-        pickupPoints,
-        deliveryZone,
-      },
-    };
+      couponCode: appliedCoupon?.code || codeRaw || null,
+      appliedCoupon,
+      pickupPoints,
+      deliveryZone,
+    },
+  };
 }
 
 // ----- Create order -----
@@ -1989,14 +1438,8 @@ export async function createOrder(userId, dto) {
     }
   }
 
-  const hasFoodItems = items.some((item) => item.type === "food");
-  const hasQuickItems = items.some((item) => item.type === "quick");
-  const orderType =
-    hasFoodItems && hasQuickItems
-      ? "mixed"
-      : hasQuickItems
-        ? "quick"
-        : "food";
+  const orderType = resolveOrderType(items);
+  const hasFoodItems = orderType === "food";
   const sourceMap = await fetchPickupSourcesByType(items);
   const foodSourceIds = [
     ...new Set(
@@ -2031,10 +1474,7 @@ export async function createOrder(userId, dto) {
   if (!deliveryZone.deliverable) throw new ValidationError(deliveryZone.message);
 
   const orderId = await ensureUniqueOrderId();
-  const settings =
-    orderType === "food" || orderType === "mixed"
-      ? await getDispatchSettings()
-      : null;
+  const settings = orderType === "food" ? await getDispatchSettings() : null;
   const dispatchMode = settings?.dispatchMode || "manual";
 
   const deliveryAddress = normalizeDeliveryAddress(dto.address);
@@ -2044,41 +1484,19 @@ export async function createOrder(userId, dto) {
   const isCash = paymentMethod === "cash";
   const isWallet = paymentMethod === "wallet";
   const pickupPoints = buildPickupPointsFromItems(items, sourceMap);
-  const combinedPickup = await evaluateCombinedPickupEligibility(
-    pickupPoints,
-    deliveryAddress,
-  );
-  const requestedDeliveryFleet =
-    dto.deliveryFleet ||
-    (orderType === "mixed" ? "normal" : orderType === "quick" ? "quick" : "standard");
-  if (orderType === "mixed" && requestedDeliveryFleet === "express" && !combinedPickup.eligible) {
-    throw new ValidationError(combinedPickup.reason || "Express delivery is not available for this mixed order");
-  }
-  const dispatchStrategy =
-    orderType !== "mixed"
-      ? "single"
-      : requestedDeliveryFleet === "express"
-        ? "express_split"
-        : combinedPickup.eligible
-          ? "single"
-          : "split";
-
   // The amount charged is always worked out here; the client total is only used to detect stale carts.
   const { pricing: serverPricing } = await calculateOrder(userId, {
     ...dto,
     couponCode: dto.pricing?.couponCode || undefined,
   });
-  const deliveryOption = serverPricing.deliveryOptions?.find(
-    (option) => option.code === requestedDeliveryFleet,
-  );
   const normalizedPricing = {
     subtotal: serverPricing.subtotal,
     tax: serverPricing.tax,
     packagingFee: serverPricing.packagingFee,
-    deliveryFee: deliveryOption?.deliveryFee ?? serverPricing.deliveryFee,
+    deliveryFee: serverPricing.deliveryFee,
     platformFee: serverPricing.platformFee,
     discount: serverPricing.discount,
-    total: deliveryOption?.total ?? serverPricing.total,
+    total: serverPricing.total,
     currency: serverPricing.currency,
   };
   // Never charge more than the customer was shown (1 rupee covers rounding).
@@ -2104,7 +1522,7 @@ export async function createOrder(userId, dto) {
 
   let distanceKm = null;
   if (
-    (orderType === "food" || orderType === "mixed") &&
+    orderType === "food" &&
     primaryRestaurant?.location?.coordinates?.length === 2 &&
     dto.address?.location?.coordinates?.length === 2
   ) {
@@ -2119,28 +1537,7 @@ export async function createOrder(userId, dto) {
   }
 
   const riderEarning =
-    orderType === "food" || orderType === "quick" || orderType === "mixed"
-      ? await foodTransactionService.getRiderEarning(distanceKm)
-      : 0;
-
-  const activeFeeSettings =
-    orderType === "mixed" && dispatchStrategy === "express_split"
-      ? await FoodFeeSettings.findOne({ isActive: true })
-          .sort({ createdAt: -1 })
-          .lean()
-      : null;
-  const quickDeliveryFeeBase =
-    orderType === "mixed" && dispatchStrategy === "express_split"
-      ? Number(activeFeeSettings?.deliveryFee || 25)
-      : 0;
-  const quickLegDeliveryFee =
-    orderType === "mixed" && dispatchStrategy === "express_split"
-      ? quickDeliveryFeeBase
-      : 0;
-  const foodLegDeliveryFee =
-    orderType === "mixed" && dispatchStrategy === "express_split"
-      ? Math.max(0, Number(normalizedPricing.deliveryFee || 0) - quickLegDeliveryFee)
-      : 0;
+    await foodTransactionService.getRiderEarning(distanceKm);
 
   // Calculate restaurant commission from subtotal
   const { commissionAmount: restaurantCommission } =
@@ -2148,6 +1545,8 @@ export async function createOrder(userId, dto) {
       ? await foodTransactionService.getRestaurantCommissionSnapshot({
           pricing: normalizedPricing,
           restaurantId: primaryRestaurantId,
+          orderType,
+          items,
         })
       : { commissionAmount: 0 };
 
@@ -2162,46 +1561,14 @@ export async function createOrder(userId, dto) {
   );
 
   const dispatchPlan = {
-    strategy: dispatchStrategy,
-    combinedPickupEligible: combinedPickup.eligible,
-    pickupDistanceKm: combinedPickup.pickupDistanceKm,
-    sameDirection: combinedPickup.sameDirection,
-    reason: combinedPickup.reason,
+    strategy: "single",
     legs: pickupPoints.map((point) => ({
       legId: `${point.pickupType}:${point.sourceId}`,
       pickupType: point.pickupType,
       sourceId: point.sourceId,
       sourceName: point.sourceName || "",
-      deliveryFee:
-        dispatchStrategy === "express_split"
-          ? point.pickupType === "quick"
-            ? quickLegDeliveryFee
-            : foodLegDeliveryFee
-          : 0,
-      riderEarning:
-        dispatchStrategy === "express_split"
-          ? point.pickupType === "quick"
-            ? quickLegDeliveryFee
-            : foodLegDeliveryFee
-          : 0,
-      assignedAt: null,
-      deliveryPartnerId: null,
-      partnerCandidates: [],
     })),
   };
-
-  if (dispatchStrategy === "express_split" || dispatchStrategy === "split") {
-    const legCandidates = await Promise.all(
-      pickupPoints.map(async (point) => ({
-        legId: `${point.pickupType}:${point.sourceId}`,
-        partnerCandidates: await listNearbyPartnersForPoint(point),
-      })),
-    );
-    for (const leg of dispatchPlan.legs) {
-      const found = legCandidates.find((candidate) => candidate.legId === leg.legId);
-      if (found) leg.partnerCandidates = found.partnerCandidates;
-    }
-  }
 
   const order = new FoodOrder({
     orderType,
@@ -2223,7 +1590,7 @@ export async function createOrder(userId, dto) {
     pricing: normalizedPricing,
     payment,
     orderStatus: dto.scheduledAt ? "scheduled" : "created",
-    ...(orderType === "food" || orderType === "mixed"
+    ...(orderType === "food"
       ? { dispatch: { modeAtCreation: dispatchMode, status: "unassigned" } }
       : {}),
     dispatchPlan,
@@ -2239,12 +1606,7 @@ export async function createOrder(userId, dto) {
     note: dto.note || "",
     restaurantNote: dto.restaurantNote || "",
     sendCutlery: dto.sendCutlery !== false,
-    deliveryFleet:
-      orderType === "mixed"
-        ? requestedDeliveryFleet
-        : orderType === "food"
-          ? dto.deliveryFleet || "standard"
-          : "quick",
+    deliveryFleet: orderType === "food" ? dto.deliveryFleet || "standard" : "quick",
     scheduledAt: dto.scheduledAt ? new Date(dto.scheduledAt) : null,
     riderEarning,
     platformProfit,
@@ -2252,7 +1614,10 @@ export async function createOrder(userId, dto) {
 
   let razorpayPayload = null;
 
-  if (paymentMethod === "razorpay" && isRazorpayConfigured()) {
+  if (paymentMethod === "razorpay") {
+    if (!isRazorpayConfigured()) {
+      throw new ValidationError("Online payment is not available right now. Please choose another payment method.");
+    }
     const amountPaise = Math.round((normalizedPricing.total ?? 0) * 100);
     if (amountPaise < 100)
       throw new ValidationError("Amount too low for online payment");
@@ -2326,7 +1691,7 @@ export async function createOrder(userId, dto) {
   }
 
   await foodTransactionService.createInitialTransaction(order);
-  const sellerOrders = hasQuickItems
+  const sellerOrders = orderType === "quick"
     ? await upsertSellerOrdersForParent(order, {
         customerName: dto.customerName,
         customerPhone: dto.customerPhone || dto.address?.phone,
@@ -2346,20 +1711,14 @@ export async function createOrder(userId, dto) {
     await notifyOwnersSafely([{ ownerType: "USER", ownerId: userId }], {
       title: isAwaitingOnlinePayment
         ? "Complete Payment to Confirm Order"
-        : orderType === "mixed"
-          ? "Mixed Order Confirmed!"
-          : orderType === "quick"
+        : orderType === "quick"
           ? "Quick Order Confirmed!"
           : "Order Confirmed!",
       body: isAwaitingOnlinePayment
-        ? orderType === "mixed"
-          ? `Order #${orderId} is created. Complete payment to confirm your mixed delivery.`
-          : orderType === "quick"
+        ? orderType === "quick"
           ? `Order #${orderId} is created. Please complete payment to confirm your quick order.`
           : `Order #${orderId} is created. Please complete payment to send it to ${primaryRestaurant?.sourceName || "the restaurant"}.`
-        : orderType === "mixed"
-          ? `Your mixed order #${orderId} has been placed successfully.`
-          : orderType === "quick"
+        : orderType === "quick"
           ? `Your quick order #${orderId} has been placed successfully.`
           : `Your order #${orderId} from ${primaryRestaurant?.sourceName || "the restaurant"} has been placed successfully.`,
       image: "https://i.ibb.co/3m2Yh7r/Appzeto-Brand-Image.png",
@@ -2377,29 +1736,17 @@ export async function createOrder(userId, dto) {
     if (hasFoodItems) {
       await notifyRestaurantNewOrder(order);
     }
-    if (hasQuickItems) {
+    if (orderType === "quick") {
       await notifySellerNewOrders(order, sellerOrders);
     }
 
-    // Schedule delayed notification if it's a scheduled order
-    if (order.orderStatus === "scheduled" && order.scheduledAt) {
-      const now = Date.now();
-      const scheduledTime = new Date(order.scheduledAt).getTime();
-      const notificationTime = scheduledTime - 15 * 60 * 1000;
-      const delay = Math.max(0, notificationTime - now);
-
-      enqueueOrderEvent("NOTIFY_SCHEDULED_ORDER", {
-        orderId: order.orderId,
-        orderMongoId: order._id.toString(),
-      }, { delay });
-      
-      logger.info(`Scheduled notification for order ${order.orderId} with delay of ${delay}ms`);
-    }
+    // Unpaid online orders are scheduled once the payment is verified.
+    if (isPaymentReady(order)) scheduleOrderActivation(order);
   } catch {
     // Don't block order placement on socket failures.
   }
   const couponCode = appliedCouponCode;
-  if ((orderType === "food" || orderType === "mixed") && couponCode) {
+  if (orderType === "food" && couponCode) {
     const offer = await FoodOffer.findOne({ couponCode }).lean();
     if (offer) {
       await FoodOffer.updateOne({ _id: offer._id }, { $inc: { usedCount: 1 } });
@@ -2413,120 +1760,149 @@ export async function createOrder(userId, dto) {
     }
   }
 
-  if (
-    (orderType === "food" || (orderType === "mixed" && dispatchStrategy === "single")) &&
-    dispatchMode === "auto" &&
-    !order.isCustomCake &&
-    (isCash ||
-      order.payment.status === "paid" ||
-      order.payment.status === "cod_pending")
-  ) {
-    try {
-      await tryAutoAssign(order._id);
-    } catch {
-      // leave unassigned
-    }
-  }
-
+  // Riders are offered the order once the restaurant accepts it (see updateOrderStatusRestaurant).
   const saved = order.toObject();
   return { order: saved, razorpay: razorpayPayload };
 }
 
 // ----- Verify payment -----
+/**
+ * Single place where an online order becomes paid. Used by the app's verify call and by the Razorpay
+ * webhook; whichever arrives first does the work, the other one is a no-op.
+ * The caller must already have proven that `paymentId` belongs to this order's Razorpay order.
+ */
+export async function finalizeOnlinePayment(orderMongoId, { paymentId, signature = "", role = "SYSTEM", roleId } = {}) {
+  const order = await FoodOrder.findOneAndUpdate(
+    {
+      _id: orderMongoId,
+      "payment.method": "razorpay",
+      "payment.status": { $nin: ["paid", "refunded"] },
+    },
+    [
+      {
+        $set: {
+          "payment.status": "paid",
+          "payment.razorpay.paymentId": { $literal: String(paymentId || "") },
+          "payment.razorpay.signature": { $literal: String(signature || "") },
+          statusHistory: {
+            $concatArrays: [
+              { $ifNull: ["$statusHistory", []] },
+              [
+                {
+                  at: "$$NOW",
+                  byRole: role,
+                  ...(roleId ? { byId: new mongoose.Types.ObjectId(String(roleId)) } : {}),
+                  from: "$orderStatus",
+                  to: "$orderStatus",
+                  note: "Payment verified",
+                },
+              ],
+            ],
+          },
+        },
+      },
+    ],
+    { new: true },
+  );
+  if (!order) return { order: await FoodOrder.findById(orderMongoId), newlyPaid: false };
+
+  await foodTransactionService.updateTransactionStatus(order._id, 'captured', {
+    status: 'captured',
+    razorpayPaymentId: paymentId,
+    razorpaySignature: signature,
+    recordedByRole: role,
+    recordedById: roleId,
+  });
+
+  // The order was cancelled before the money arrived: give it straight back.
+  if (String(order.orderStatus).startsWith("cancelled")) {
+    const refunded = await settleCancelledPayment(order._id, {
+      autoRefund: true,
+      reason: "Payment received after the order was cancelled",
+    });
+    return { order: refunded || order, newlyPaid: true };
+  }
+
+  try {
+    if (order.isCustomCake) {
+      await FoodCustomCakeRequest.findByIdAndUpdate(order.customCakeRequestId, {
+        status: 'ordered',
+        orderId: order._id
+      });
+    }
+
+    // Now that the money is in, the restaurant / sellers get to see the order.
+    if (order.orderType === "food" || order.orderType === "mixed") {
+      await notifyRestaurantNewOrder(order);
+    }
+    if (order.orderType === "quick" || order.orderType === "mixed") {
+      const sellerOrders = await releaseSellerOrdersAfterPayment(order);
+      await notifySellerNewOrders(order, sellerOrders);
+    }
+    scheduleOrderActivation(order);
+
+    await notifyOwnersSafely([{ ownerType: "USER", ownerId: order.userId }], {
+      title: "Payment Successful! ✅",
+      body: `We have received your payment of ₹${order.payment.amountDue} for Order #${order.orderId}.`,
+      image: "https://i.ibb.co/3m2Yh7r/Appzeto-Brand-Image.png",
+      data: {
+        type: "payment_success",
+        orderId: String(order.orderId),
+        orderMongoId: String(order._id),
+      },
+    });
+  } catch (err) {
+    // The payment itself is recorded; a follow-up failure must not make the app report "payment failed".
+    logger.error(`Post-payment steps failed for order ${order.orderId}: ${err?.message || err}`);
+  }
+
+  return { order, newlyPaid: true };
+}
+
+/** Checks the signature and that the payment was made for exactly this order, then records it. */
+export async function verifyOrderPayment(order, { razorpayOrderId, razorpayPaymentId, razorpaySignature }, { role = "USER", roleId } = {}) {
+  const expectedOrderId = String(order.payment?.razorpay?.orderId || "");
+  if (!expectedOrderId || expectedOrderId !== String(razorpayOrderId || "")) {
+    throw new ValidationError("This payment does not belong to this order");
+  }
+  if (!verifyPaymentSignature(razorpayOrderId, razorpayPaymentId, razorpaySignature)) {
+    throw new ValidationError("Payment verification failed");
+  }
+  const result = await finalizeOnlinePayment(order._id, {
+    paymentId: razorpayPaymentId,
+    signature: razorpaySignature,
+    role,
+    roleId,
+  });
+  if (String(result.order.orderStatus).startsWith("cancelled")) {
+    throw new ValidationError("This order was cancelled. The amount you paid is being refunded.");
+  }
+  return result;
+}
+
 export async function verifyPayment(userId, dto) {
   const identity = buildOrderIdentityFilter(dto.orderId);
   if (!identity) throw new ValidationError("Order id required");
 
-  const order = await FoodOrder.findOne({
+  const existing = await FoodOrder.findOne({
     ...identity,
     userId: new mongoose.Types.ObjectId(userId),
   });
-  if (!order) throw new NotFoundError("Order not found");
-  if (order.payment.status === "paid")
-    return { order: order.toObject(), payment: order.payment };
+  if (!existing) throw new NotFoundError("Order not found");
 
-  const valid = verifyPaymentSignature(
-    dto.razorpayOrderId,
-    dto.razorpayPaymentId,
-    dto.razorpaySignature,
-  );
-  if (!valid) throw new ValidationError("Payment verification failed");
-
-  order.payment.status = "paid";
-  order.payment.razorpay.paymentId = dto.razorpayPaymentId;
-  order.payment.razorpay.signature = dto.razorpaySignature;
-  pushStatusHistory(order, {
-    byRole: "USER",
-    byId: userId,
-    from: order.orderStatus,
-    to: order.orderStatus === "scheduled" ? "scheduled" : "created",
-    note: "Payment verified",
-  });
-  await order.save();
-
-  if (order.isCustomCake) {
-    await FoodCustomCakeRequest.findByIdAndUpdate(order.customCakeRequestId, {
-      status: 'ordered',
-      orderId: order._id
-    });
-  }
-
-  await foodTransactionService.updateTransactionStatus(order._id, 'captured', {
-    status: 'captured',
-    razorpayPaymentId: dto.razorpayPaymentId,
-    razorpaySignature: dto.razorpaySignature,
-    recordedByRole: "USER",
-    recordedById: new mongoose.Types.ObjectId(userId)
-  });
-
-  // After online payment is verified, now notify restaurant about the new order.
-  if (order.orderType === "food" || order.orderType === "mixed") {
-    await notifyRestaurantNewOrder(order);
-  }
-  if (order.orderType === "quick" || order.orderType === "mixed") {
-    const sellerOrders = await upsertSellerOrdersForParent(order);
-    await notifySellerNewOrders(order, sellerOrders);
-  }
-
-  // Schedule delayed notification if it's a scheduled order and payment is now verified
-  if (order.orderStatus === "scheduled" && order.scheduledAt) {
-    const now = Date.now();
-    const scheduledTime = new Date(order.scheduledAt).getTime();
-    const notificationTime = scheduledTime - 15 * 60 * 1000;
-    const delay = Math.max(0, notificationTime - now);
-
-    enqueueOrderEvent("NOTIFY_SCHEDULED_ORDER", {
-      orderId: order.orderId,
-      orderMongoId: order._id.toString(),
-    }, { delay });
-    
-    logger.info(`Scheduled notification for verified order ${order.orderId} with delay of ${delay}ms`);
-  }
-
-  // Notify Customer about payment success
-  await notifyOwnersSafely([{ ownerType: "USER", ownerId: userId }], {
-    title: "Payment Successful! ✅",
-    body: `We have received your payment of ₹${order.payment.amountDue} for Order #${order.orderId}.`,
-    image: "https://i.ibb.co/3m2Yh7r/Appzeto-Brand-Image.png",
-    data: {
-      type: "payment_success",
-      orderId: String(order.orderId),
-      orderMongoId: String(order._id),
-    },
-  });
-
-  const settings =
-    order.orderType === "food" ||
-    (order.orderType === "mixed" && order.dispatchPlan?.strategy === "single")
-      ? await getDispatchSettings()
-      : null;
-  if (settings?.dispatchMode === "auto" && !order.isCustomCake) {
-    try {
-      await tryAutoAssign(order._id);
-    } catch {}
-  }
-
+  const { order } = await verifyOrderPayment(existing, dto, { roleId: userId });
   return { order: order.toObject(), payment: order.payment };
+}
+
+/** Queues the "send to restaurant" step of a scheduled order for 15 minutes before its slot. */
+function scheduleOrderActivation(order) {
+  if (order.orderStatus !== "scheduled" || !order.scheduledAt) return;
+  const delay = Math.max(0, new Date(order.scheduledAt).getTime() - SCHEDULED_ORDER_LEAD_MS - Date.now());
+  enqueueOrderEvent(
+    "NOTIFY_SCHEDULED_ORDER",
+    { orderId: order.orderId, orderMongoId: order._id.toString() },
+    { delay },
+  );
 }
 
 // ----- Auto-assign -----
@@ -2550,7 +1926,7 @@ function haversineKm(lat1, lon1, lat2, lon2) {
  * @param {object} options - Options (retry count, etc)
  */
 export async function tryAutoAssign(orderId, options = {}) {
-    const order = await FoodOrder.findById(orderId).populate(['restaurantId', 'userId']);
+    let order = await FoodOrder.findById(orderId).populate(['restaurantId', 'userId']);
     if (!order) return null;
 
     // Guard: only dispatch if unassigned OR if we are doing a timeout-reassign.
@@ -2560,6 +1936,7 @@ export async function tryAutoAssign(orderId, options = {}) {
     if (!isUnassigned && !isAssignedButUnaccepted) {
         return order;
     }
+    if (!['confirmed', 'preparing', 'ready_for_pickup'].includes(order.orderStatus)) return order;
 
     // Find ineligible partners (who already rejected it or were already offered if we want fresh ones)
     const offeredIds = (order.dispatch?.offeredTo || []).map(o => o.partnerId.toString());
@@ -2581,23 +1958,31 @@ export async function tryAutoAssign(orderId, options = {}) {
     // Pick the best (first in sorted list)
     const best = eligible[0];
     
-    // Assign to this partner
-    order.dispatch.status = 'assigned';
-    order.dispatch.deliveryPartnerId = best.partnerId;
-    order.dispatch.assignedAt = new Date();
-    
-    // Record in history
-    order.dispatch.offeredTo.push({
-        partnerId: best.partnerId,
-        at: new Date(),
-        action: 'offered'
-    });
-
-    await order.save();
+    // Assign to this partner, unless a rider accepted or the order was cancelled during the search above
+    const assigned = await FoodOrder.findOneAndUpdate(
+        {
+            _id: order._id,
+            orderStatus: { $in: ['confirmed', 'preparing', 'ready_for_pickup'] },
+            'dispatch.status': order.dispatch.status,
+            'dispatch.deliveryPartnerId': order.dispatch.deliveryPartnerId || null,
+            'dispatch.acceptedAt': null,
+        },
+        {
+            $set: {
+                'dispatch.status': 'assigned',
+                'dispatch.deliveryPartnerId': best.partnerId,
+                'dispatch.assignedAt': new Date(),
+            },
+            $push: { 'dispatch.offeredTo': { partnerId: best.partnerId, at: new Date(), action: 'offered' } },
+        },
+        { new: true },
+    ).populate(['restaurantId', 'userId']);
+    if (!assigned) return order;
+    order = assigned;
 
     // 🚀 Notify the specific partner instantly
     try {
-        const io = getIO();
+        const io = getSocket();
         if (io) {
             const restaurant = order.restaurantId;
             const payload = buildDeliverySocketPayload(order, restaurant);
@@ -2625,12 +2010,19 @@ export async function tryAutoAssign(orderId, options = {}) {
     }
 
     // ⏱️ Schedule a timeout check in 30 seconds
-    await addOrderJob({
+    const job = await addOrderJob({
         action: 'DISPATCH_TIMEOUT_CHECK',
         orderMongoId: order._id.toString(),
         orderId: order.orderId,
         partnerId: best.partnerId.toString()
-    }, { delay: 30000 }); // 30 seconds
+    }, { delay: DISPATCH_OFFER_TIMEOUT_MS }).catch(() => null);
+    if (!job) {
+        // Queue is off: without this the order would stay locked to a rider who never answers.
+        setTimeout(() => {
+            processDispatchTimeout(order._id, best.partnerId).catch((err) =>
+                logger.error(`SmartDispatch: timeout check failed: ${err.message}`));
+        }, DISPATCH_OFFER_TIMEOUT_MS).unref();
+    }
 
     return order;
 }
@@ -2639,29 +2031,31 @@ export async function tryAutoAssign(orderId, options = {}) {
  * Triggered by worker after 30 seconds of zero response.
  */
 export async function processDispatchTimeout(orderId, partnerId) {
-    const order = await FoodOrder.findById(orderId);
+    // One atomic step, so a rider who accepts at the last moment keeps the order.
+    const order = await FoodOrder.findOneAndUpdate(
+        {
+            _id: orderId,
+            'dispatch.status': 'assigned',
+            'dispatch.deliveryPartnerId': partnerId,
+            'dispatch.acceptedAt': null,
+        },
+        {
+            $set: {
+                'dispatch.status': 'unassigned',
+                'dispatch.deliveryPartnerId': null,
+                'dispatch.offeredTo.$[offer].action': 'timeout',
+            },
+        },
+        {
+            arrayFilters: [{ 'offer.partnerId': new mongoose.Types.ObjectId(String(partnerId)), 'offer.action': 'offered' }],
+            new: true,
+        },
+    );
     if (!order) return;
 
-    // Check if the order is still assigned to this specific partner and not accepted
-    const stillAssigned = order.dispatch?.status === 'assigned' && 
-                          String(order.dispatch?.deliveryPartnerId) === String(partnerId) &&
-                          !order.dispatch?.acceptedAt;
-
-    if (stillAssigned) {
-        logger.info(`SmartDispatch: Timeout for order ${order.orderId} (Partner: ${partnerId}). Moving to next.`);
-        
-        // Mark as timeout in history
-        const offer = order.dispatch.offeredTo.find(o => String(o.partnerId) === String(partnerId) && o.action === 'offered');
-        if (offer) offer.action = 'timeout';
-
-        // Unassign and trigger next step
-        order.dispatch.status = 'unassigned';
-        order.dispatch.deliveryPartnerId = null;
-        await order.save();
-
-        // 🔄 Recursively try next partner
-        await tryAutoAssign(orderId);
-    }
+    logger.info(`SmartDispatch: Timeout for order ${order.orderId} (Partner: ${partnerId}). Moving to next.`);
+    // 🔄 Recursively try next partner
+    await tryAutoAssign(orderId);
 }
 
 // ----- User: list, get, cancel -----
@@ -2749,9 +2143,7 @@ export async function getOrderById(
 
   if (deliveryPartnerId || restaurantId) {
     if (deliveryPartnerId) {
-      return buildDeliveryOrderView(order, deliveryPartnerId, {
-        assignedDispatchLeg: getAssignedDispatchLeg(order, deliveryPartnerId),
-      });
+      return buildDeliveryOrderView(order, deliveryPartnerId);
     }
     const out = sanitizeOrderForExternal(order);
     out.restaurantEarning = await buildRestaurantEarning(order);
@@ -2783,14 +2175,14 @@ export async function cancelOrder(orderId, userId, reason, refundTo) {
   const identity = buildOrderIdentityFilter(orderId);
   if (!identity) throw new ValidationError("Order id required");
 
-  const order = await FoodOrder.findOne({
+  let order = await FoodOrder.findOne({
     ...identity,
     userId: new mongoose.Types.ObjectId(userId),
   });
   if (!order) throw new NotFoundError("Order not found");
 
   const orderStatus = String(order.orderStatus || "").trim().toLowerCase();
-  const alwaysCancelableStatuses = ["created", "placed"];
+  const alwaysCancelableStatuses = ["created", "placed", "scheduled"];
   const cancelWindowStatuses = ["confirmed", "preparing", "ready_for_pickup", "picked_up"];
   const dispatchStatus = String(order.dispatch?.status || "").trim().toLowerCase();
   const hasAcceptedDeliveryPartner =
@@ -2817,77 +2209,26 @@ export async function cancelOrder(orderId, userId, reason, refundTo) {
     }
   }
 
-  const from = order.orderStatus;
-  order.orderStatus = "cancelled_by_user";
-  pushStatusHistory(order, {
-    byRole: "USER",
-    byId: userId,
-    from,
-    to: "cancelled_by_user",
-    note: reason || "",
-  });
-
-  const paymentMethod = String(order.payment?.method || "").trim().toLowerCase();
-  const isOnlinePaid =
-    ["razorpay", "razorpay_qr"].includes(paymentMethod) &&
-    (order.payment.status === "paid" || order.payment.status === "refunded");
   const requestedRefundMethod =
     refundTo === "wallet" || refundTo === "gateway" ? refundTo : "gateway";
 
-  if (isOnlinePaid) {
-    order.payment.refund = {
-      ...(order.payment.refund || {}),
-      status: "pending",
-      amount: Number(order.pricing?.total || 0),
-      refundId: "",
+  // Paid online orders get a pending refund that admin processes, so the 30-second policy can be enforced.
+  order = await cancelOrderAtomically(
+    order,
+    "cancelled_by_user",
+    { byRole: "USER", byId: userId, note: reason || "" },
+    {
       requestedMethod: requestedRefundMethod,
-      processedMethod: undefined,
-      requestedAt: new Date(),
       requestedByUser: true,
       reason: reason || "",
-      processedAt: null,
-    };
-  } else if (!["paid", "refunded"].includes(order.payment.status)) {
-    // For COD or unpaid online orders, mark payment as cancelled
-    order.payment.status = "cancelled";
-  }
-
-  // User-cancelled online refunds are handled from admin so the 30-second policy can be enforced.
-  if (
-    false &&
-    order.payment.status === "paid" &&
-    order.payment.method === "razorpay" &&
-    order.payment.razorpay?.paymentId &&
-    (!order.payment.refund || order.payment.refund.status !== "processed")
-  ) {
-    try {
-      const refundResult = await initiateRazorpayRefund(
-        order.payment.razorpay.paymentId,
-        order.pricing.total
-      );
-
-      if (refundResult.success) {
-        order.payment.status = "refunded";
-        order.payment.refund = {
-          status: "processed",
-          amount: order.pricing.total,
-          refundId: refundResult.refundId,
-          processedAt: new Date()
-        };
-      } else {
-        // Log failure but let order cancellation proceed
-        order.payment.refund = {
-          status: "failed",
-          amount: order.pricing.total
-        };
-      }
-    } catch (err) {
-      console.error(`Refund processing error for Order ${orderId}:`, err);
-      order.payment.refund = { status: "failed", amount: order.pricing.total };
-    }
-  }
-
-  await order.save();
+      role: "USER",
+      roleId: userId,
+      kind: "cancelled_by_user",
+    },
+  );
+  const isOnlinePaid =
+    ONLINE_PAYMENT_METHODS.includes(order.payment?.method) &&
+    ["paid", "refunded"].includes(order.payment?.status);
 
   // Sync mixed order seller legs if applicable
   if (order.orderType === 'mixed' || order.orderType === 'quick') {
@@ -2901,23 +2242,6 @@ export async function cancelOrder(orderId, userId, reason, refundTo) {
     reason: reason || "",
     refundTo: isOnlinePaid ? requestedRefundMethod : undefined,
   });
-
-  // Sync transaction status
-  try {
-    await foodTransactionService.updateTransactionStatus(order._id, 'cancelled_by_user', {
-        status:
-          order.payment.status === "refunded"
-            ? 'refunded'
-            : isOnlinePaid
-              ? 'captured'
-              : 'failed',
-        note: `Order cancelled by user: ${reason || "No reason"}`,
-        recordedByRole: 'USER',
-        recordedById: userId
-    });
-  } catch (err) {
-    logger.warn(`cancelOrder transaction sync failed: ${err?.message || err}`);
-  }
 
   // Notify User and Restaurant about the cancellation
   const refundPolicyDetail =
@@ -2944,7 +2268,7 @@ export async function cancelOrder(orderId, userId, reason, refundTo) {
 
   // Real-time: status update via socket
   try {
-    const io = getIO();
+    const io = getSocket();
     if (io) {
       const payload = {
         orderMongoId: order._id?.toString?.(),
@@ -3070,23 +2394,45 @@ export async function updateOrderStatusRestaurant(
   });
   if (!order) throw new NotFoundError("Order not found");
   const from = order.orderStatus;
+  const isCancel = orderStatus === "cancelled_by_restaurant";
 
+  if (!["confirmed", "preparing", "ready_for_pickup", "cancelled_by_restaurant"].includes(orderStatus)) {
+    throw new ValidationError("Pickup and delivery are updated by the delivery partner");
+  }
+  if (isCancel && from === "picked_up") {
+    throw new ValidationError("The order is already picked up and cannot be cancelled");
+  }
+  if (!isCancel && !isPaymentReady(order)) {
+    throw new ValidationError("The customer has not completed the online payment yet");
+  }
   if (!isStatusAdvance(from, orderStatus)) {
     throw new ValidationError(`Current order status '${from}' is further ahead than '${orderStatus}'. Order cannot be moved backwards or updated after cancellation.`);
   }
 
-  order.orderStatus = orderStatus;
-  pushStatusHistory(order, {
-    byRole: "RESTAURANT",
-    byId: restaurantId,
-    from,
-    to: orderStatus,
-  });
-  await order.save();
+  if (isCancel) {
+    // The restaurant backed out, so a paid online order is refunded right away.
+    order = await cancelOrderAtomically(
+      order,
+      orderStatus,
+      { byRole: "RESTAURANT", byId: restaurantId },
+      {
+        autoRefund: true,
+        reason: "Order cancelled by restaurant",
+        role: "RESTAURANT",
+        roleId: restaurantId,
+        kind: "cancelled_by_restaurant",
+      },
+    );
+    if (order.orderType === "mixed" || order.orderType === "quick") {
+      await cancelSellerOrdersForParent(order, "Cancelled by restaurant");
+    }
+  } else {
+    order = await claimOrderStatus(order, orderStatus, { byRole: "RESTAURANT", byId: restaurantId });
+  }
 
   // Real-time: status update to restaurant room.
   try {
-    const io = getIO();
+    const io = getSocket();
     if (io) {
       console.log(
         `[DEBUG] Emitting status update to restaurant ${restaurantId} and user ${order.userId}: ${orderStatus}`,
@@ -3121,24 +2467,12 @@ export async function updateOrderStatusRestaurant(
       body = "Your order is ready and waiting to be picked up.";
     } else if (String(orderStatus).includes("cancel")) {
       const isOnlinePaid =
-        order.payment?.method === "razorpay" &&
-        (order.payment?.status === "paid" ||
-          order.payment?.status === "refunded");
+        ONLINE_PAYMENT_METHODS.includes(order.payment?.method) &&
+        ["paid", "refunded"].includes(order.payment?.status);
       const refundDetail = isOnlinePaid ? ` Your refund of ₹${order.pricing.total} is being processed and will be credited to your original payment method within 5-7 working days.` : "";
       
       title = "Order Cancelled ❌";
       body = `Unfortunately, your order has been cancelled by the restaurant.${refundDetail}`;
-      
-      // Update payment status for cancellation
-      if (!isOnlinePaid) {
-        order.payment.status = "cancelled";
-      }
-
-      // Sync mixed order seller legs
-      if (order.orderType === 'mixed' || order.orderType === 'quick') {
-        console.log(`[MIXED-SYNC] Order ${order.orderId} (type: ${order.orderType}) cancelled by restaurant. Propagating to seller legs...`);
-        await cancelSellerOrdersForParent(order, "Cancelled by restaurant");
-      }
     }
 
     await notifyOwnersSafely(
@@ -3181,22 +2515,6 @@ export async function updateOrderStatusRestaurant(
       if (String(orderStatus).includes("cancel")) {
         riderTitle = "Order Cancelled ❌";
         riderBody = `The order has been cancelled. Please stop your current task.`;
-        
-        // Sync transaction status
-        try {
-          const isOnlinePaid =
-            order.payment?.method === "razorpay" &&
-            (order.payment?.status === "paid" ||
-              order.payment?.status === "refunded");
-          await foodTransactionService.updateTransactionStatus(order._id, 'cancelled_by_restaurant', {
-              status: isOnlinePaid ? 'refunded' : 'failed',
-              note: `Order cancelled by restaurant/admin`,
-              recordedByRole: 'RESTAURANT',
-              recordedById: restaurantId
-          });
-        } catch (err) {
-          logger.warn(`updateOrderStatusRestaurant transaction sync failed: ${err?.message || err}`);
-        }
       }
 
       await notifyOwnersSafely(
@@ -3221,7 +2539,7 @@ export async function updateOrderStatusRestaurant(
 
   // Real-time: delivery request / ready notifications.
   try {
-    const io = getIO();
+    const io = getSocket();
     if (io) {
       // On accept (confirmed or preparing) -> request delivery partners.
       const isInitialDispatchTrigger = order.isCustomCake
@@ -3282,57 +2600,53 @@ export async function updateOrderStatusRestaurant(
             },
           );
         } else {
-          if (isSplitDispatchOrder(order)) {
-            await notifySplitDispatchOffers(order, { restaurantDoc: restaurant });
-          } else {
-            // Broadcast to nearby online partners so someone can accept/claim.
+          // Broadcast to nearby online partners so someone can accept/claim.
+          console.log(
+            `[DEBUG] Searching for nearby partners for order ${order.orderId}`,
+          );
+          const { partners } = await listNearbyOnlineDeliveryPartners(
+            order.restaurantId,
+            { maxKm: 15, limit: 25 },
+          );
+          console.log(
+            `[DEBUG] Found ${partners.length} partners: ${JSON.stringify(partners)}`,
+          );
+          for (const p of partners) {
+            const targetRoom = rooms.delivery(p.partnerId);
             console.log(
-              `[DEBUG] Searching for nearby partners for order ${order.orderId}`,
+              `[DEBUG] Emitting new_order_available and new_order to room: ${targetRoom}`,
             );
-            const { partners } = await listNearbyOnlineDeliveryPartners(
-              order.restaurantId,
-              { maxKm: 15, limit: 25 },
-            );
-            console.log(
-              `[DEBUG] Found ${partners.length} partners: ${JSON.stringify(partners)}`,
-            );
-            for (const p of partners) {
-              const targetRoom = rooms.delivery(p.partnerId);
-              console.log(
-                `[DEBUG] Emitting new_order_available and new_order to room: ${targetRoom}`,
-              );
-              io.to(targetRoom).emit("new_order", {
-                ...payload,
-                pickupDistanceKm: p.distanceKm,
-              });
-              io.to(targetRoom).emit("new_order_available", {
-                ...payload,
-                pickupDistanceKm: p.distanceKm,
-              });
-            }
-            await notifyOwnersSafely(
-              partners.slice(0, 5).map((p) => ({
-                ownerType: "DELIVERY_PARTNER",
-                ownerId: p.partnerId,
-              })),
-              {
-                title: "New delivery order available",
-                body: `Order ${payload.orderId} is available near ${restaurant?.restaurantName || "your area"}.`,
-                data: {
-                  type: "new_order_available",
-                  orderId: payload.orderId,
-                  orderMongoId: payload.orderMongoId,
-                  link: "/delivery",
-                },
-              },
-            );
-            // Also trigger a generic sound event for the first few partners.
-            for (const p of partners.slice(0, 5)) {
-              io.to(rooms.delivery(p.partnerId)).emit("play_notification_sound", {
+            io.to(targetRoom).emit("new_order", {
+              ...payload,
+              pickupDistanceKm: p.distanceKm,
+            });
+            io.to(targetRoom).emit("new_order_available", {
+              ...payload,
+              pickupDistanceKm: p.distanceKm,
+            });
+          }
+          await notifyOwnersSafely(
+            partners.slice(0, 5).map((p) => ({
+              ownerType: "DELIVERY_PARTNER",
+              ownerId: p.partnerId,
+            })),
+            {
+              title: "New delivery order available",
+              body: `Order ${payload.orderId} is available near ${restaurant?.restaurantName || "your area"}.`,
+              data: {
+                type: "new_order_available",
                 orderId: payload.orderId,
                 orderMongoId: payload.orderMongoId,
-              });
-            }
+                link: "/delivery",
+              },
+            },
+          );
+          // Also trigger a generic sound event for the first few partners.
+          for (const p of partners.slice(0, 5)) {
+            io.to(rooms.delivery(p.partnerId)).emit("play_notification_sound", {
+              orderId: payload.orderId,
+              orderMongoId: payload.orderMongoId,
+            });
           }
         }
       }
@@ -3362,50 +2676,6 @@ export async function updateOrderStatusRestaurant(
         from,
         to: orderStatus
     });
-
-    // ✅ NEW: Automated Razorpay Refund on Restaurant Cancel
-    // Triggers if the restaurant sets status to a cancelled state (e.g., cancelled_by_restaurant)
-    if (
-      String(orderStatus).includes("cancel") &&
-      order.payment?.status === "paid" &&
-      order.payment?.method === "razorpay" &&
-      order.payment?.razorpay?.paymentId &&
-      (!order.payment?.refund || order.payment?.refund?.status !== "processed")
-    ) {
-      try {
-        const refundResult = await initiateRazorpayRefund(
-          order.payment.razorpay.paymentId,
-          order.pricing?.total || 0
-        );
-
-        if (refundResult.success) {
-          order.payment = order.payment || {};
-          order.payment.status = "refunded";
-          order.payment.refund = {
-            status: "processed",
-            amount: order.pricing?.total || 0,
-            refundId: refundResult.refundId,
-            processedAt: new Date()
-          };
-        } else {
-          // Record failure so admin knows a manual refund might be needed
-          order.payment = order.payment || {};
-          order.payment.refund = {
-            status: "failed",
-            amount: order.pricing?.total || 0
-          };
-        }
-      } catch (err) {
-        console.error(`Automated refund failed for Order ${orderId} (Restaurant Cancel):`, err);
-        order.payment = order.payment || {};
-        order.payment.refund = {
-          status: "failed",
-          amount: order.pricing?.total || 0,
-        };
-      }
-      // Re-save order with updated payment status
-      await order.save();
-    }
 
     return order.toObject();
 }
@@ -3441,19 +2711,13 @@ export async function resendDeliveryNotificationRestaurant(orderId, restaurantId
     
     await order.save();
 
-    if (isSplitDispatchOrder(order)) {
-        await notifySplitDispatchOffers(order);
-    } else {
-        // Trigger smart dispatch logic immediately
-        const { tryAutoAssign } = await import('./order-dispatch.service.js');
-        const dispatchRes = await tryAutoAssign(order._id, { attempt: 3 });
-        return { 
-          success: true, 
-          notifiedCount: dispatchRes?.notifiedCount || 0 
-        };
-    }
-
-    return { success: true };
+    // Trigger smart dispatch logic immediately
+    const { tryAutoAssign } = await import('./order-dispatch.service.js');
+    const dispatchRes = await tryAutoAssign(order._id, { attempt: 3 });
+    return {
+      success: true,
+      notifiedCount: dispatchRes?.notifiedCount || 0
+    };
 }
 
 export async function getCurrentTripDelivery(deliveryPartnerId) {
@@ -3477,9 +2741,7 @@ export async function getCurrentTripDelivery(deliveryPartnerId) {
 
   if (!order) return null;
   await populateQuickOrderSellers(order);
-  return buildDeliveryOrderView(order, deliveryPartnerId, {
-    assignedDispatchLeg: getAssignedDispatchLeg(order, deliveryPartnerId),
-  });
+  return buildDeliveryOrderView(order, deliveryPartnerId);
 }
 
 // ----- Delivery: available, accept, reject, status -----
@@ -3518,26 +2780,6 @@ export async function listOrdersAvailableDelivery(deliveryPartnerId, query) {
           ],
         },
       },
-      {
-        "dispatchPlan.legs": {
-          $elemMatch: {
-            deliveryPartnerId: null,
-            partnerCandidates: {
-              $elemMatch: {
-                partnerId: partnerObjectId,
-              },
-            },
-          },
-        },
-        orderStatus: {
-          $nin: [
-            "delivered",
-            "cancelled_by_user",
-            "cancelled_by_restaurant",
-            "cancelled_by_admin",
-          ],
-        },
-      },
     ],
   };
 
@@ -3551,40 +2793,10 @@ export async function listOrdersAvailableDelivery(deliveryPartnerId, query) {
 
   const docs = [];
   for (const order of orders) {
-    const assignedLeg = getAssignedDispatchLeg(order, deliveryPartnerId);
-    const assignedWholeOrder =
-      toIdString(order?.dispatch?.deliveryPartnerId) === toIdString(deliveryPartnerId);
-    const eligibleLegs = isSplitDispatchOrder(order)
-      ? getEligibleDispatchLegs(order, deliveryPartnerId)
-      : [];
-    const isMarketplaceOrder = isSplitDispatchOrder(order)
-      ? eligibleLegs.length > 0
-      : order?.dispatch?.status === "unassigned" &&
-        ["confirmed", "preparing", "ready_for_pickup"].includes(order?.orderStatus);
-
-    if (assignedLeg) {
-      docs.push(
-        buildDeliveryOrderView(order, deliveryPartnerId, {
-          assignedDispatchLeg: assignedLeg,
-          dispatchLeg: assignedLeg,
-        }),
-      );
-      continue;
-    }
-
-    if (isSplitDispatchOrder(order)) {
-      if (!isMarketplaceOrder) continue;
-      for (const leg of eligibleLegs) {
-        docs.push(
-          buildDeliveryOrderView(order, deliveryPartnerId, {
-            dispatchLeg: leg,
-          }),
-        );
-      }
-      continue;
-    }
-
-    if (isMarketplaceOrder || assignedWholeOrder) {
+    const isMarketplaceOrder =
+      order?.dispatch?.status === "unassigned" &&
+      ["confirmed", "preparing", "ready_for_pickup"].includes(order?.orderStatus);
+    if (isMarketplaceOrder || isOrderAssignedToDeliveryPartner(order, deliveryPartnerId)) {
       docs.push(buildDeliveryOrderView(order, deliveryPartnerId));
     }
   }
@@ -3601,7 +2813,7 @@ export async function acceptOrderDelivery(orderId, deliveryPartnerId, body = {})
   const identity = buildOrderIdentityFilter(orderId);
   if (!identity) throw new ValidationError("Order id required");
 
-  const order = await FoodOrder.findOne({
+  let order = await FoodOrder.findOne({
     ...identity,
     orderStatus: {
       $nin: [
@@ -3615,18 +2827,6 @@ export async function acceptOrderDelivery(orderId, deliveryPartnerId, body = {})
       { "dispatch.status": "unassigned" },
       { "dispatch.deliveryPartnerId": partnerId },
       { "dispatchPlan.legs": { $elemMatch: { deliveryPartnerId: partnerId } } },
-      {
-        "dispatchPlan.legs": {
-          $elemMatch: {
-            deliveryPartnerId: null,
-            partnerCandidates: {
-              $elemMatch: {
-                partnerId,
-              },
-            },
-          },
-        },
-      },
     ],
   });
 
@@ -3638,66 +2838,6 @@ export async function acceptOrderDelivery(orderId, deliveryPartnerId, body = {})
     )
   ) {
     throw new ValidationError("Order not ready for delivery assignment");
-  }
-
-  if (isSplitDispatchOrder(order)) {
-    const requestedLegId = String(body?.legId || "").trim();
-    const { updatedOrder, claimedLegId } = await claimSplitDispatchLegAtomically(
-      order,
-      deliveryPartnerId,
-      requestedLegId,
-    );
-
-    if (!updatedOrder) {
-      throw new NotFoundError("Order not found");
-    }
-
-    const targetLeg = (updatedOrder.dispatchPlan?.legs || []).find(
-      (leg) =>
-        String(leg?.legId || "") === String(claimedLegId || "") &&
-        toIdString(leg?.deliveryPartnerId) === toIdString(deliveryPartnerId),
-    );
-
-    if (!targetLeg) {
-      throw new ValidationError("No dispatch leg is currently available for this rider");
-    }
-
-    const assignedLegCount = (updatedOrder.dispatchPlan?.legs || []).filter((leg) =>
-      toIdString(leg.deliveryPartnerId),
-    ).length;
-
-    const nextDispatchStatus =
-      assignedLegCount >= (updatedOrder.dispatchPlan?.legs || []).length
-        ? "accepted"
-        : "assigned";
-    const previousDispatchStatus = updatedOrder.dispatch?.status || "unassigned";
-
-    updatedOrder.dispatch.status = nextDispatchStatus;
-    updatedOrder.dispatch.assignedAt = updatedOrder.dispatch.assignedAt || new Date();
-    if (nextDispatchStatus === "accepted") {
-      updatedOrder.dispatch.acceptedAt = updatedOrder.dispatch.acceptedAt || new Date();
-    }
-
-    if (previousDispatchStatus !== nextDispatchStatus) {
-      pushStatusHistory(updatedOrder, {
-        byRole: "DELIVERY_PARTNER",
-        byId: deliveryPartnerId,
-        from: previousDispatchStatus,
-        to: nextDispatchStatus,
-        note: `Accepted split dispatch leg ${targetLeg.legId}`,
-      });
-    }
-
-    emitOrderClaimedToOtherPartners(updatedOrder, {
-      acceptedBy: deliveryPartnerId,
-      legId: targetLeg.legId,
-      candidatePartnerIds: (targetLeg.partnerCandidates || []).map(
-        (candidate) => candidate?.partnerId,
-      ),
-    });
-
-    await updatedOrder.save();
-    return getOrderById(updatedOrder._id, { deliveryPartnerId });
   }
 
   const wasUnassigned =
@@ -3712,16 +2852,33 @@ export async function acceptOrderDelivery(orderId, deliveryPartnerId, body = {})
   }
 
   const from = order.dispatch?.status || "unassigned";
-  order.dispatch.deliveryPartnerId = partnerId;
-  order.dispatch.status = "accepted";
-  if (!order.dispatch.assignedAt) order.dispatch.assignedAt = new Date();
-  order.dispatch.acceptedAt = new Date();
-  pushStatusHistory(order, {
-    byRole: "DELIVERY_PARTNER",
-    byId: deliveryPartnerId,
-    from,
-    to: "accepted",
-  });
+  const isRetry = from === "accepted" && !wasUnassigned;
+  if (!isRetry) {
+    // Several riders see the same offer: only the first one may take it, and only while it is active.
+    const now = new Date();
+    const claimed = await FoodOrder.findOneAndUpdate(
+      {
+        _id: order._id,
+        orderStatus: { $in: ["confirmed", "preparing", "ready_for_pickup", "picked_up"] },
+        "dispatch.status": { $ne: "accepted" },
+        "dispatch.deliveryPartnerId": { $in: [null, partnerId] },
+      },
+      {
+        $set: {
+          "dispatch.deliveryPartnerId": partnerId,
+          "dispatch.status": "accepted",
+          "dispatch.assignedAt": order.dispatch?.assignedAt || now,
+          "dispatch.acceptedAt": now,
+        },
+        $push: {
+          statusHistory: { at: now, byRole: "DELIVERY_PARTNER", byId: partnerId, from, to: "accepted", note: "" },
+        },
+      },
+      { new: true },
+    );
+    if (!claimed) throw new ForbiddenError("This order was already claimed by someone else or is no longer available");
+    order = claimed;
+  }
 
   emitOrderClaimedToOtherPartners(order, {
     acceptedBy: deliveryPartnerId,
@@ -3730,7 +2887,6 @@ export async function acceptOrderDelivery(orderId, deliveryPartnerId, body = {})
     ],
   });
 
-  await order.save();
   await order.populate('restaurantId');
 
   try {
@@ -3769,7 +2925,7 @@ export async function acceptOrderDelivery(orderId, deliveryPartnerId, body = {})
   await foodTransactionService.updateTransactionRider(order._id, deliveryPartnerId);
 
   try {
-    const io = getIO();
+    const io = getSocket();
     if (io) {
       io.to(rooms.delivery(deliveryPartnerId)).emit("order_status_update", {
         orderMongoId: order._id?.toString?.(),
@@ -3807,45 +2963,20 @@ export async function rejectOrderDelivery(orderId, deliveryPartnerId) {
     if (!identity) throw new ValidationError('Order id required');
     const order = await FoodOrder.findOne(identity);
     if (!order) throw new NotFoundError('Order not found');
-
-    if (isSplitDispatchOrder(order)) {
-      const assignedLeg = getAssignedDispatchLeg(order, deliveryPartnerId);
-      if (!assignedLeg) throw new ForbiddenError('No split dispatch leg assigned to you');
-
-      assignedLeg.deliveryPartnerId = null;
-      assignedLeg.assignedAt = null;
-      assignedLeg.partnerCandidates = (assignedLeg.partnerCandidates || []).filter(
-        (candidate) => toIdString(candidate?.partnerId) !== toIdString(deliveryPartnerId),
-      );
-
-      const assignedLegCount = (order.dispatchPlan?.legs || []).filter((leg) =>
-        toIdString(leg.deliveryPartnerId),
-      ).length;
-
-      order.dispatch.status = assignedLegCount > 0 ? 'assigned' : 'unassigned';
-      if (!assignedLegCount) {
-        order.dispatch.assignedAt = undefined;
-        order.dispatch.acceptedAt = undefined;
-      }
-
-      pushStatusHistory(order, {
-        byRole: 'DELIVERY_PARTNER',
-        byId: deliveryPartnerId,
-        from: 'assigned',
-        to: order.dispatch.status,
-        note: `Rejected split dispatch leg ${assignedLeg.legId}`,
-      });
-      await order.save();
-      return getOrderById(order._id, { deliveryPartnerId });
+    assertOrderIsActive(order);
+    if (order.orderStatus === 'picked_up') {
+      throw new ValidationError('You already picked up this order. Please contact support if you cannot deliver it.');
     }
 
     if (order.dispatch.deliveryPartnerId?.toString() !== deliveryPartnerId.toString()) throw new ForbiddenError('Not your order');
     
     const offer = order.dispatch.offeredTo.find(o => String(o.partnerId) === String(deliveryPartnerId) && o.action === 'offered');
     if (offer) offer.action = 'rejected';
+    // Remember the refusal even if the rider picked the order from the open list, so it isn't offered back to them.
+    else order.dispatch.offeredTo.push({ partnerId: deliveryPartnerId, at: new Date(), action: 'rejected' });
 
     order.dispatch.status = 'unassigned';
-    order.dispatch.deliveryPartnerId = undefined;
+    order.dispatch.deliveryPartnerId = null;
     order.dispatch.assignedAt = undefined;
     order.dispatch.acceptedAt = undefined;
     pushStatusHistory(order, { byRole: 'DELIVERY_PARTNER', byId: deliveryPartnerId, from: 'assigned', to: 'unassigned', note: 'Rejected' });
@@ -3857,7 +2988,9 @@ export async function rejectOrderDelivery(orderId, deliveryPartnerId) {
         deliveryPartnerId
     });
 
-    void tryAutoAssign(order._id).catch(err => logger.error(`SmartDispatch: Auto-assign after reject failed: ${err.message}`));
+    await foodTransactionService.updateTransactionRider(order._id, null);
+
+    if (order.dispatch.modeAtCreation === 'auto') void tryAutoAssign(order._id).catch(err => logger.error(`SmartDispatch: Auto-assign after reject failed: ${err.message}`));
 
     return order.toObject();
 }
@@ -3870,13 +3003,16 @@ export async function confirmReachedPickupDelivery(orderId, deliveryPartnerId) {
   if (!isOrderAssignedToDeliveryPartner(order, deliveryPartnerId)) {
     throw new ForbiddenError("Not your order");
   }
-  if (order.orderStatus === "delivered")
-    throw new ValidationError("Order already delivered");
+  assertOrderIsActive(order);
 
   // Idempotent: if already at/after pickup, keep success.
   const currentPhase = order.deliveryState?.currentPhase || "";
   const currentStatus = order.deliveryState?.status || "";
-  if (currentPhase === "at_pickup" || currentStatus === "reached_pickup") {
+  if (
+    order.orderStatus === "picked_up" ||
+    currentPhase === "at_pickup" ||
+    currentStatus === "reached_pickup"
+  ) {
     return order.toObject();
   }
 
@@ -3904,7 +3040,6 @@ export async function confirmReachedPickupDelivery(orderId, deliveryPartnerId) {
     const restaurant = await FoodRestaurant.findById(order.restaurantId).select("restaurantName").lean();
     const partner = await FoodDeliveryPartner.findById(deliveryPartnerId).select("name").lean();
     
-    const { notifyOwnersSafely } = await import("../../../../core/notifications/firebase.service.js");
     await notifyOwnersSafely(
       [{ ownerType: "RESTAURANT", ownerId: order.restaurantId }],
       {
@@ -3943,29 +3078,30 @@ export async function confirmPickupDelivery(
   billImageUrl,
 ) {
   const identity = buildOrderIdentityFilter(orderId);
-  const order = await FoodOrder.findOne(identity);
+  let order = await FoodOrder.findOne(identity);
   if (!order) throw new NotFoundError("Order not found");
   if (!isOrderAssignedToDeliveryPartner(order, deliveryPartnerId)) {
     throw new ForbiddenError("Not your order");
   }
 
-  const from = order.orderStatus;
-  order.orderStatus = "picked_up";
-  order.deliveryState = {
-    ...(order.deliveryState?.toObject?.() || order.deliveryState || {}),
-    currentPhase: "en_route_to_delivery",
-    status: "picked_up",
-    pickedUpAt: new Date(),
-    billImageUrl,
-  };
-  pushStatusHistory(order, {
+  assertOrderIsActive(order);
+  if (order.orderStatus === "picked_up") return order.toObject();
+  if (!["confirmed", "preparing", "ready_for_pickup"].includes(order.orderStatus)) {
+    throw new ValidationError("The order is not ready for pickup yet");
+  }
+
+  order = await claimOrderStatus(order, "picked_up", {
     byRole: "DELIVERY_PARTNER",
     byId: deliveryPartnerId,
-    from,
-    to: "picked_up",
     note: "Order picked up",
+    set: {
+      "deliveryState.currentPhase": "en_route_to_delivery",
+      "deliveryState.status": "picked_up",
+      "deliveryState.pickedUpAt": new Date(),
+      ...(billImageUrl ? { "deliveryState.billImageUrl": String(billImageUrl) } : {}),
+    },
   });
-  await order.save();
+  await syncSellerLegsSafely(order, "picked_up");
 
     emitOrderUpdate(order, deliveryPartnerId);
     enqueueOrderEvent('picked_up', {
@@ -3985,6 +3121,10 @@ export async function confirmReachedDropDelivery(orderId, deliveryPartnerId) {
   if (!order) throw new NotFoundError("Order not found");
   if (!isOrderAssignedToDeliveryPartner(order, deliveryPartnerId)) {
     throw new ForbiddenError("Not your order");
+  }
+  assertOrderIsActive(order);
+  if (order.orderStatus !== "picked_up") {
+    throw new ValidationError("Confirm the pickup first");
   }
 
   if (order.deliveryVerification?.dropOtp?.verified) {
@@ -4042,6 +3182,36 @@ export async function confirmReachedDropDelivery(orderId, deliveryPartnerId) {
         dropOtpVerified: order.deliveryVerification?.dropOtp?.verified ?? false
     });
     return sanitizeOrderForExternal(order);
+}
+
+/** Handover OTP for the customer who placed the order. */
+export async function getDropOtpUser(orderId, userId) {
+  const identity = buildOrderIdentityFilter(orderId);
+  if (!identity) throw new ValidationError("Order id required");
+
+  const order = await FoodOrder.findOne({
+    ...identity,
+    userId: new mongoose.Types.ObjectId(userId),
+  }).select("+deliveryOtp");
+  if (!order) throw new NotFoundError("Order not found");
+
+  const dropOtp = order.deliveryVerification?.dropOtp;
+  const otp = String(order.deliveryOtp || "").trim();
+  return {
+    otp: dropOtp?.required && !dropOtp?.verified && otp ? otp : null,
+    required: Boolean(dropOtp?.required),
+    verified: Boolean(dropOtp?.verified),
+  };
+}
+
+/** A seller-side hiccup must not stop the rider; the seller's own screens reconcile later as well. */
+async function syncSellerLegsSafely(order, status) {
+  if (!["quick", "mixed"].includes(order.orderType)) return;
+  try {
+    await syncSellerOrderFromDelivery(order._id, status);
+  } catch (err) {
+    logger.error(`Seller leg sync failed for order ${order.orderId}: ${err?.message || err}`);
+  }
 }
 
 /** Sends the current handover OTP to the customer again (in-app + push). The OTP is never returned to the rider. */
@@ -4127,96 +3297,89 @@ export async function verifyDropOtpDelivery(orderId, deliveryPartnerId, otp) {
 
 export async function completeDelivery(orderId, deliveryPartnerId, body = {}) {
   const identity = buildOrderIdentityFilter(orderId);
-  const order = await FoodOrder.findOne(identity);
+  let order = await FoodOrder.findOne(identity).select("+deliveryOtp");
   if (!order) throw new NotFoundError("Order not found");
   if (!isOrderAssignedToDeliveryPartner(order, deliveryPartnerId)) {
     throw new ForbiddenError("Not your order");
   }
+  // The rider app retries on a bad network: repeating a finished delivery succeeds without doing it again.
+  if (order.orderStatus === "delivered") return sanitizeOrderForExternal(order);
+  assertOrderIsActive(order);
+  if (order.orderStatus !== "picked_up") {
+    throw new ValidationError("Confirm the pickup before completing the delivery");
+  }
 
   const { otp, ratings, paymentMode } = body;
 
-  // Dynamically update payment method based on delivery partner selection
-  if (paymentMode === 'cash') {
-    order.payment.method = 'cash';
-  } else if (paymentMode === 'qr') {
-    order.payment.method = 'razorpay_qr';
+  const dropOtp = order.deliveryVerification?.dropOtp;
+  if (!dropOtp?.required) {
+    throw new ValidationError("Confirm that you reached the customer first");
   }
-
-  if (
-    order.deliveryVerification?.dropOtp?.required &&
-    !order.deliveryVerification?.dropOtp?.verified && 
-    !otp // Only throw if OTP is not provided here as fallback
-  ) {
-    throw new ValidationError(
-      "Customer handover OTP is required. Verify the OTP from the customer before completing delivery.",
-    );
-  }
-
-  const from = order.orderStatus;
-  const prevPayStatus = order.payment.status;
-  const payMethod = order.payment.method;
-
-  // Security gate: only complete QR delivery after Razorpay payment-link is actually paid.
-  // This enables frontend auto-complete after QR success.
-  if (payMethod === "razorpay_qr") {
-    // syncRazorpayQrPayment is a helper presumed present in this service context
-    if (typeof syncRazorpayQrPayment === 'function') await syncRazorpayQrPayment(order);
-    if (order.payment.status !== "paid") {
-      throw new ValidationError("QR payment not verified yet");
+  if (!dropOtp.verified) {
+    const expected = String(order.deliveryOtp || "").trim();
+    if (!expected || expected !== String(otp || "").trim()) {
+      throw new ValidationError(
+        otp
+          ? "Invalid OTP. Ask the customer for the code shown in their app."
+          : "Customer handover OTP is required. Verify the OTP from the customer before completing delivery.",
+      );
     }
   }
 
+  const prevPayStatus = order.payment.status;
+  const payMethod = await resolveCollectedPaymentMethod(order, paymentMode);
+
   // Online tip goes to the rider's wallet. A cash tip is already in the rider's hand.
   const deliveryTip = Number(order.pricing?.deliveryTip || 0);
-  const creditTip =
-    from !== "delivered" && order.payment.method !== "cash" && deliveryTip > 0;
-  if (creditTip) {
-    order.riderEarning = Number(order.riderEarning || 0) + deliveryTip;
-  }
+  const riderEarning =
+    Number(order.riderEarning || 0) + (payMethod !== "cash" ? deliveryTip : 0);
 
-  order.orderStatus = "delivered";
-  order.payment.status = "paid"; 
-  order.deliveryState = {
-    ...(order.deliveryState?.toObject?.() || order.deliveryState || {}),
-    currentPhase: "delivered",
-    status: "delivered",
-    deliveredAt: new Date(),
-  };
+  order = await claimOrderStatus(order, "delivered", {
+    byRole: "DELIVERY_PARTNER",
+    byId: deliveryPartnerId,
+    note: "Delivery completed successfully",
+    set: {
+      "payment.method": payMethod,
+      "payment.status": "paid",
+      riderEarning,
+      "deliveryState.currentPhase": "delivered",
+      "deliveryState.status": "delivered",
+      "deliveryState.deliveredAt": new Date(),
+      "deliveryVerification.dropOtp.verified": true,
+      deliveryOtp: "",
+      // Split orders have no single rider; whoever hands over is responsible for the collected cash.
+      ...(order.dispatch?.deliveryPartnerId
+        ? {}
+        : { "dispatch.deliveryPartnerId": new mongoose.Types.ObjectId(String(deliveryPartnerId)) }),
+    },
+  });
 
   if (ratings) {
     order.ratings = {
        ...(order.ratings?.toObject?.() || order.ratings || {}),
        ...ratings
     };
-  }
-
-  pushStatusHistory(order, {
-    byRole: "DELIVERY_PARTNER",
-    byId: deliveryPartnerId,
-    from,
-    to: "delivered",
-    note: "Delivery completed successfully",
-  });
-
-  await order.save();
-  if (creditTip) {
-    await FoodTransaction.updateOne(
-      { orderId: order._id },
-      { $set: { "amounts.riderShare": order.riderEarning } },
+    await order.save({ validateModifiedOnly: true }).catch((err) =>
+      logger.warn(`Ratings not saved for order ${order.orderId}: ${err?.message || err}`),
     );
   }
-  emitOrderUpdate(order, deliveryPartnerId);
-  const ledgerKind =
-    payMethod === "cash" && prevPayStatus === "cod_pending"
-      ? "cod_marked_paid_on_delivery"
-      : "payment_snapshot_sync";
-      
-  await foodTransactionService.updateTransactionStatus(order._id, ledgerKind, {
-    status: 'captured',
-    recordedByRole: "DELIVERY_PARTNER",
-    recordedById: deliveryPartnerId,
-    note: `Delivery completed. Prev status: ${prevPayStatus}`
-  });
+
+  await FoodTransaction.updateOne(
+    { orderId: order._id },
+    { $set: { "amounts.riderShare": riderEarning } },
+  );
+  await foodTransactionService.updateTransactionStatus(
+    order._id,
+    payMethod === "cash" ? "cod_marked_paid_on_delivery" : "payment_snapshot_sync",
+    {
+      status: 'captured',
+      paymentMethod: payMethod,
+      recordedByRole: "DELIVERY_PARTNER",
+      recordedById: deliveryPartnerId,
+      note: `Delivery completed. Prev status: ${prevPayStatus}`
+    },
+  );
+  await syncSellerLegsSafely(order, "delivered");
 
   emitOrderUpdate(order, deliveryPartnerId);
   enqueueOrderEvent('delivery_completed', {
@@ -4230,9 +3393,37 @@ export async function completeDelivery(orderId, deliveryPartnerId, body = {}) {
   return sanitizeOrderForExternal(order);
 }
 
+/**
+ * How a delivery was actually paid. Prepaid orders stay prepaid whatever the rider app sends. For
+ * COD, a QR the customer already paid always wins over "cash", so the rider never owes that amount.
+ */
+async function resolveCollectedPaymentMethod(order, paymentMode) {
+  const method = order.payment.method;
+  if (!["cash", "razorpay_qr"].includes(method)) {
+    if (order.payment.status !== "paid") throw new ValidationError("Online payment is not completed for this order");
+    return method;
+  }
+
+  const linkId = order.payment.qr?.paymentLinkId;
+  if (method === "razorpay_qr") {
+    await syncRazorpayQrPayment(order);
+    if (order.payment.status === "paid") return "razorpay_qr";
+  }
+  if (paymentMode === "qr" || (method === "razorpay_qr" && paymentMode !== "cash")) {
+    throw new ValidationError("QR payment not verified yet");
+  }
+
+  if (method === "razorpay_qr" && linkId && !(await cancelPaymentLink(linkId))) {
+    // The link could not be closed, possibly because the customer paid it a moment ago.
+    await syncRazorpayQrPayment(order);
+    if (order.payment.status === "paid") return "razorpay_qr";
+  }
+  return "cash";
+}
+
 function emitOrderUpdate(order, deliveryPartnerId) {
   try {
-    const io = getIO();
+    const io = getSocket();
     if (io) {
       const dv =
         order.deliveryVerification?.toObject?.() || order.deliveryVerification;
@@ -4345,24 +3536,9 @@ function emitOrderUpdate(order, deliveryPartnerId) {
 }
 
 export async function updateOrderStatusDelivery(orderId, deliveryPartnerId, orderStatus) {
-    const identity = buildOrderIdentityFilter(orderId);
-    if (!identity) throw new ValidationError('Order id required');
-    const order = await FoodOrder.findOne(identity);
-    if (!order) throw new NotFoundError('Order not found');
-    if (order.dispatch.deliveryPartnerId?.toString() !== deliveryPartnerId.toString()) throw new ForbiddenError('Not your order');
-    const from = order.orderStatus;
-    order.orderStatus = orderStatus;
-    pushStatusHistory(order, { byRole: 'DELIVERY_PARTNER', byId: deliveryPartnerId, from, to: orderStatus });
-    await order.save();
-    emitOrderUpdate(order, deliveryPartnerId);
-    enqueueOrderEvent('delivery_status_updated', {
-        orderMongoId: order._id?.toString?.(),
-        orderId: order.orderId,
-        deliveryPartnerId,
-        from,
-        to: orderStatus
-    });
-    return order.toObject();
+    // Delivery needs the OTP and payment checks, cancelling is not the rider's call.
+    if (orderStatus === 'picked_up') return confirmPickupDelivery(orderId, deliveryPartnerId);
+    throw new ValidationError('Use the pickup / drop / complete steps to update this order');
 }
 
 // ----- COD QR collection -----
@@ -4381,13 +3557,30 @@ export async function createCollectQr(
     deliveryPartnerId.toString()
   )
     throw new ForbiddenError("Not your order");
-  if (order.payment.method !== "cash" && order.payment.status === "paid")
+  assertOrderIsActive(order);
+  if (!["cash", "razorpay_qr"].includes(order.payment.method) || order.payment.status === "paid")
     throw new ValidationError("Order already paid");
   const amountDue = order.payment.amountDue ?? order.pricing?.total ?? 0;
   if (amountDue < 1) throw new ValidationError("No amount due");
 
   if (!isRazorpayConfigured())
     throw new ValidationError("QR payment not configured");
+
+  // Reopening the QR shows the same link. A second one could be paid without the order noticing.
+  const previousLinkId = order.payment.qr?.paymentLinkId || "";
+  if (previousLinkId) {
+    const doc = await FoodOrder.findById(order._id);
+    await syncRazorpayQrPayment(doc);
+    if (doc.payment.status === "paid") throw new ValidationError("Order already paid");
+    if (doc.payment.qr?.status === "created") {
+      return {
+        shortUrl: doc.payment.qr.shortUrl,
+        imageUrl: doc.payment.qr.imageUrl,
+        amount: amountDue,
+        expiresAt: doc.payment.qr.expiresAt || null,
+      };
+    }
+  }
 
   const amountPaise = Math.round(amountDue * 100);
   const user = order.userId || {};
@@ -4401,7 +3594,12 @@ export async function createCollectQr(
     customerPhone: customerInfo.phone || user.phone,
   });
 
-  await FoodOrder.findByIdAndUpdate(order._id, {
+  const saved = await FoodOrder.updateOne({
+    _id: order._id,
+    orderStatus: order.orderStatus,
+    "payment.status": { $ne: "paid" },
+    "payment.qr.paymentLinkId": previousLinkId || { $in: [null, ""] },
+  }, {
     $set: {
       "payment.method": "razorpay_qr",
       "payment.status": "pending_qr",
@@ -4414,10 +3612,25 @@ export async function createCollectQr(
       },
     },
   });
+  if (!saved.modifiedCount) {
+    // A parallel tap stored its own link first (or the order just changed): drop ours.
+    await cancelPaymentLink(link.id);
+    const current = await FoodOrder.findById(order._id).lean();
+    if (current?.payment?.status !== "pending_qr") {
+      throw new ValidationError("This order was just updated. Please refresh and try again.");
+    }
+    return {
+      shortUrl: current.payment.qr?.shortUrl,
+      imageUrl: current.payment.qr?.imageUrl,
+      amount: amountDue,
+      expiresAt: current.payment.qr?.expiresAt || null,
+    };
+  }
 
     const updated = await FoodOrder.findById(order._id).select('orderId restaurantId userId riderEarning payment pricing').lean();
     if (updated) {
         await foodTransactionService.updateTransactionStatus(order._id, 'cod_collect_qr_created', {
+            paymentMethod: 'razorpay_qr',
             recordedByRole: 'DELIVERY_PARTNER',
             recordedById: deliveryPartnerId,
             note: 'COD collection QR created'
@@ -4464,7 +3677,7 @@ export async function createCollectQr(
  *
  * IMPORTANT: Callers should `await` this before completing delivery.
  */
-async function syncRazorpayQrPayment(orderDoc) {
+export async function syncRazorpayQrPayment(orderDoc) {
   if (!orderDoc?.payment) return orderDoc?.payment;
   if (orderDoc.payment.method !== "razorpay_qr") return orderDoc.payment;
   if (orderDoc.payment.status === "paid") return orderDoc.payment;
@@ -4497,10 +3710,13 @@ async function syncRazorpayQrPayment(orderDoc) {
   // Mark paid only when Razorpay says it's paid/settled.
   if (["paid", "captured", "authorized"].includes(linkStatus)) {
     orderDoc.payment.status = "paid";
-    await orderDoc.save();
+    // Keep the payment reference, otherwise a QR payment could never be refunded.
+    const paymentId = (link.payments || []).find((p) => p?.payment_id)?.payment_id;
+    if (paymentId) orderDoc.payment.razorpay = { ...(orderDoc.payment.razorpay?.toObject?.() || orderDoc.payment.razorpay || {}), paymentId };
+    await orderDoc.save({ validateModifiedOnly: true });
   } else if (["expired", "cancelled", "canceled", "failed"].includes(linkStatus)) {
     orderDoc.payment.status = "failed";
-    await orderDoc.save();
+    await orderDoc.save({ validateModifiedOnly: true });
   }
 
   return orderDoc.payment;
@@ -4701,6 +3917,7 @@ export async function assignDeliveryPartnerAdmin(
 ) {
   const order = await FoodOrder.findById(orderId);
   if (!order) throw new NotFoundError("Order not found");
+  assertOrderIsActive(order);
   if (order.dispatch.status === "accepted")
     throw new ValidationError("Order already accepted by partner");
 
@@ -4710,10 +3927,10 @@ export async function assignDeliveryPartnerAdmin(
   if (!partner || partner.status !== "approved")
     throw new ValidationError("Delivery partner not available");
 
+    pushStatusHistory(order, { byRole: 'ADMIN', byId: adminId, from: order.dispatch.status, to: 'assigned' });
     order.dispatch.status = 'assigned';
     order.dispatch.deliveryPartnerId = new mongoose.Types.ObjectId(deliveryPartnerId);
     order.dispatch.assignedAt = new Date();
-    pushStatusHistory(order, { byRole: 'ADMIN', byId: adminId, from: order.dispatch.status, to: 'assigned' });
     await order.save();
     enqueueOrderEvent('delivery_partner_assigned', {
         orderMongoId: order._id?.toString?.(),
@@ -4755,7 +3972,7 @@ export async function deleteOrderAdmin(orderId, adminId) {
 
   // Notify connected apps so stale UI entries can disappear without refresh.
   try {
-    const io = getIO();
+    const io = getSocket();
     if (io) {
       const payload = {
         orderMongoId: String(order._id),
@@ -4821,16 +4038,15 @@ export async function recoverStuckOrders() {
     const results = await Promise.all(stuckOrders.map(async (order) => {
       try {
         const oldStatus = order.orderStatus;
-        order.orderStatus = 'cancelled_by_admin';
-        
-        pushStatusHistory(order, {
-          byRole: 'SYSTEM',
-          from: oldStatus,
-          to: 'cancelled_by_admin',
-          note: 'Watchdog auto-recovery: Order was stuck in transient state for more than 2 hours.'
-        });
-
-        await order.save({ validateBeforeSave: false });
+        await cancelOrderAtomically(
+          order,
+          'cancelled_by_admin',
+          {
+            byRole: 'SYSTEM',
+            note: 'Watchdog auto-recovery: Order was stuck in transient state for more than 2 hours.'
+          },
+          { reason: 'Order was not completed in time', kind: 'cancelled_by_admin' },
+        );
         
         // Sync mixed order seller legs
         if (order.orderType === 'mixed' || order.orderType === 'quick') {

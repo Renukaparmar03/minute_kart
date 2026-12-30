@@ -20,13 +20,14 @@ export function getRazorpayInstance() {
     return new Razorpay({ key_id: KEY_ID, key_secret: KEY_SECRET });
 }
 
-export function createRazorpayOrder(amountPaise, currency = 'INR', receipt = '') {
+export function createRazorpayOrder(amountPaise, currency = 'INR', receipt = '', notes = undefined) {
     const instance = getRazorpayInstance();
     if (!instance) return Promise.reject(new Error('Razorpay not configured'));
     return instance.orders.create({
         amount: Math.round(amountPaise),
         currency,
-        receipt: receipt || undefined
+        receipt: receipt || undefined,
+        ...(notes ? { notes } : {})
     });
 }
 
@@ -48,8 +49,9 @@ export function createPaymentLink({ amountPaise, currency = 'INR', description, 
 export function verifyPaymentSignature(orderId, paymentId, signature) {
     if (!KEY_SECRET) return false;
     const body = `${orderId}|${paymentId}`;
-    const expected = crypto.createHmac('sha256', KEY_SECRET).update(body).digest('hex');
-    return expected === signature;
+    const expected = crypto.createHmac('sha256', KEY_SECRET).update(body).digest();
+    const received = Buffer.from(String(signature || ''), 'hex');
+    return received.length === expected.length && crypto.timingSafeEqual(received, expected);
 }
 
 /**
@@ -61,6 +63,24 @@ export async function fetchRazorpayPayment(paymentId) {
     if (!instance) throw new Error('Razorpay not configured');
     if (!paymentId) throw new Error('paymentId is required');
     return instance.payments.fetch(String(paymentId));
+}
+
+/** Fetch a Razorpay order (amount, receipt) so amounts are never taken from the client. */
+export async function fetchRazorpayOrder(orderId) {
+    const instance = getRazorpayInstance();
+    if (!instance) throw new Error('Razorpay not configured');
+    return instance.orders.fetch(String(orderId));
+}
+
+/** Best-effort close of an unpaid payment link. Returns false when it could not be closed (e.g. already paid). */
+export async function cancelPaymentLink(paymentLinkId) {
+    try {
+        await getRazorpayInstance().paymentLink.cancel(String(paymentLinkId));
+        return true;
+    } catch (err) {
+        console.warn(`Razorpay payment link ${paymentLinkId} not cancelled:`, err?.error?.description || err?.message || err);
+        return false;
+    }
 }
 
 /**

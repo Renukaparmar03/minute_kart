@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import mongoose from "mongoose";
 import { FoodOrder } from "../../orders/models/order.model.js";
 import { FoodDeliveryWithdrawal } from "../models/foodDeliveryWithdrawal.model.js";
@@ -8,6 +9,7 @@ import { getDeliveryCashLimitSettings } from "../../admin/services/admin.service
 import { ValidationError } from "../../../../core/auth/errors.js";
 import {
   createRazorpayOrder,
+  fetchRazorpayOrder,
   getRazorpayKeyId,
   isRazorpayConfigured,
   verifyPaymentSignature,
@@ -15,6 +17,7 @@ import {
 import { Transaction } from "../../../../core/payments/models/transaction.model.js";
 import { getTransactionsByEntity } from "../../../../core/payments/transaction.service.js";
 import { FoodDeliveryWallet } from "../models/deliveryWallet.model.js";
+import { parsePayoutAmount, withPayoutLock } from "../../../../core/payments/payoutLock.js";
 import { QuickReturnRequest } from "../../../quick-commerce/models/ReturnRequest.model.js";
 
 /**
@@ -44,6 +47,7 @@ export const getDeliveryPartnerWalletEnhanced = async (deliveryPartnerId) => {
     cashCollectedAgg,
     totalDepositedCashAgg,
     pendingWithdrawalsAgg,
+    approvedWithdrawalsAgg,
     transactionsResult,
     totalDeliveries,
     totalEarningsAgg,
@@ -146,6 +150,10 @@ export const getDeliveryPartnerWalletEnhanced = async (deliveryPartnerId) => {
       { $match: { deliveryPartnerId: partnerId, status: "pending" } },
       { $group: { _id: null, total: { $sum: "$amount" } } },
     ]),
+    FoodDeliveryWithdrawal.aggregate([
+      { $match: { deliveryPartnerId: partnerId, status: "approved" } },
+      { $group: { _id: null, total: { $sum: "$amount" } } },
+    ]),
     getTransactionsByEntity("deliveryBoy", partnerId, { page: 1, limit: 50 }),
     FoodOrder.countDocuments({
       "dispatch.deliveryPartnerId": partnerId,
@@ -189,8 +197,9 @@ export const getDeliveryPartnerWalletEnhanced = async (deliveryPartnerId) => {
 
   const recordedBonus = Number(wallet.totalBonus || 0);
   const aggregatedBonus = Number(totalBonusAgg?.[0]?.total) || 0;
-  const effectiveBonus = Math.max(recordedBonus, aggregatedBonus);
-  const missingBonusBalance = Math.max(0, effectiveBonus - recordedBonus);
+  // Every bonus is recorded as a transaction; admin corrections can be negative, so keep the sign.
+  const effectiveBonus = aggregatedBonus;
+  const missingBonusBalance = aggregatedBonus - recordedBonus;
 
   const grossCashCollected = Number(cashCollectedAgg?.[0]?.cashCollected) || 0;
   const totalDepositedCash =
@@ -234,7 +243,7 @@ export const getDeliveryPartnerWalletEnhanced = async (deliveryPartnerId) => {
     totalBalance: effectiveTotalEarnings + effectiveBonus,
     pocketBalance,
     cashInHand,
-    totalWithdrawn: wallet.totalSettled || 0,
+    totalWithdrawn: Number(approvedWithdrawalsAgg?.[0]?.total) || 0,
     pendingWithdrawals,
     totalEarned: effectiveTotalEarnings,
     totalBonus: effectiveBonus,
@@ -249,9 +258,12 @@ export const getDeliveryPartnerWalletEnhanced = async (deliveryPartnerId) => {
 /**
  * Submits a new withdrawal request for a delivery partner.
  */
-export const requestDeliveryWithdrawal = async (deliveryPartnerId, payload) => {
-  const { amount, bankDetails, paymentMethod = "bank_transfer" } = payload;
-  if (!amount || amount < 1) throw new ValidationError("Invalid amount");
+export const requestDeliveryWithdrawal = (deliveryPartnerId, payload) =>
+  withPayoutLock("DELIVERY_PARTNER", deliveryPartnerId, () => createDeliveryWithdrawal(deliveryPartnerId, payload));
+
+const createDeliveryWithdrawal = async (deliveryPartnerId, payload) => {
+  const { bankDetails, paymentMethod = "bank_transfer" } = payload;
+  const amount = parsePayoutAmount(payload.amount);
 
   const wallet = await getDeliveryPartnerWalletEnhanced(deliveryPartnerId);
   if (amount < wallet.deliveryWithdrawalLimit) {
@@ -284,6 +296,9 @@ export const requestDeliveryWithdrawal = async (deliveryPartnerId, payload) => {
   return withdrawal;
 };
 
+const depositReceiptPrefix = (deliveryPartnerId) =>
+  `cash_deposit_${String(deliveryPartnerId).slice(-8)}_`;
+
 /**
  * Creates a Razorpay order for cash deposit.
  */
@@ -302,7 +317,7 @@ export const createDeliveryCashDepositOrder = async (
   }
 
   const amountPaise = Math.round(amount * 100);
-  const receipt = `cash_deposit_${String(deliveryPartnerId).slice(-8)}_${Date.now()}`;
+  const receipt = `${depositReceiptPrefix(deliveryPartnerId)}${Date.now()}`;
 
   if (!isRazorpayConfigured()) {
     return {
@@ -315,7 +330,10 @@ export const createDeliveryCashDepositOrder = async (
     };
   }
 
-  const order = await createRazorpayOrder(amountPaise, "INR", receipt);
+  const order = await createRazorpayOrder(amountPaise, "INR", receipt, {
+    type: "cash_deposit",
+    deliveryPartnerId: String(deliveryPartnerId),
+  });
   return {
     razorpay: {
       key: getRazorpayKeyId(),
@@ -327,7 +345,42 @@ export const createDeliveryCashDepositOrder = async (
 };
 
 /**
- * Verifies a cash deposit payment.
+ * Records a paid cash deposit exactly once. The document id is derived from the Razorpay order, so
+ * the app and the webhook (or two parallel calls) can never count the same payment twice.
+ */
+export const recordCashDeposit = async (
+  deliveryPartnerId,
+  { orderId, paymentId, amount, paymentMethod = "razorpay" },
+) => {
+  const existing = await FoodDeliveryCashDeposit.findOne({
+    deliveryPartnerId,
+    razorpayOrderId: orderId,
+    status: "Completed",
+  }).lean();
+  if (existing) return existing;
+
+  const _id = new mongoose.Types.ObjectId(
+    crypto.createHash("sha256").update(`cash_deposit:${orderId}`).digest("hex").slice(0, 24),
+  );
+  try {
+    return await FoodDeliveryCashDeposit.create({
+      _id,
+      deliveryPartnerId,
+      amount,
+      paymentMethod,
+      status: "Completed",
+      razorpayOrderId: orderId,
+      razorpayPaymentId: paymentId,
+    });
+  } catch (err) {
+    if (err?.code !== 11000) throw err;
+    return FoodDeliveryCashDeposit.findById(_id).lean();
+  }
+};
+
+/**
+ * Verifies a cash deposit payment. The amount comes from Razorpay, never from the app, and a deposit
+ * that was already paid is always recorded: refusing it here would only lose the rider's money.
  */
 export const verifyDeliveryCashDepositPayment = async (
   deliveryPartnerId,
@@ -336,62 +389,35 @@ export const verifyDeliveryCashDepositPayment = async (
   const orderId = String(payload?.razorpayOrderId || "").trim();
   const paymentId = String(payload?.razorpayPaymentId || "").trim();
   const signature = String(payload?.razorpaySignature || "").trim();
-  const amount = Number(payload?.amount);
 
   if (!orderId) throw new ValidationError("razorpayOrderId is required");
   if (!paymentId) throw new ValidationError("razorpayPaymentId is required");
-  if (!signature && isRazorpayConfigured())
-    throw new ValidationError("razorpaySignature is required");
-  if (!Number.isFinite(amount) || amount < 1)
-    throw new ValidationError("amount is required");
 
-  const existing = await FoodDeliveryCashDeposit.findOne({
-    deliveryPartnerId,
-    $or: [{ razorpayPaymentId: paymentId }, { razorpayOrderId: orderId }],
-  }).lean();
-
-  if (existing?.status === "Completed") {
-    return {
-      deposit: existing,
-      wallet: await getDeliveryPartnerWalletEnhanced(deliveryPartnerId),
-    };
+  let amount;
+  if (isRazorpayConfigured()) {
+    if (!verifyPaymentSignature(orderId, paymentId, signature)) {
+      throw new ValidationError("Payment verification failed");
+    }
+    const rzOrder = await fetchRazorpayOrder(orderId);
+    if (!String(rzOrder?.receipt || "").startsWith(depositReceiptPrefix(deliveryPartnerId))) {
+      throw new ValidationError("This payment does not belong to your cash deposit");
+    }
+    amount = Number(rzOrder.amount) / 100;
+  } else {
+    // Without gateway keys there is no payment to check, so never clear cash on a live server.
+    if (process.env.NODE_ENV === "production") {
+      throw new ValidationError("Online payment is not available right now");
+    }
+    amount = Number(payload?.amount);
+    if (!Number.isFinite(amount) || amount < 1) throw new ValidationError("amount is required");
   }
 
-  const wallet = await getDeliveryPartnerWalletEnhanced(deliveryPartnerId);
-  if (amount > wallet.cashInHand) {
-    throw new ValidationError("Deposit amount cannot exceed cash in hand");
-  }
-
-  const isValid = isRazorpayConfigured()
-    ? verifyPaymentSignature(orderId, paymentId, signature)
-    : true;
-
-  if (!isValid) {
-    throw new ValidationError("Payment verification failed");
-  }
-
-  const deposit = existing
-    ? await FoodDeliveryCashDeposit.findByIdAndUpdate(
-        existing._id,
-        {
-          $set: {
-            amount,
-            paymentMethod: isRazorpayConfigured() ? "razorpay" : "cash",
-            status: "Completed",
-            razorpayOrderId: orderId,
-            razorpayPaymentId: paymentId,
-          },
-        },
-        { new: true },
-      )
-    : await FoodDeliveryCashDeposit.create({
-        deliveryPartnerId,
-        amount,
-        paymentMethod: isRazorpayConfigured() ? "razorpay" : "cash",
-        status: "Completed",
-        razorpayOrderId: orderId,
-        razorpayPaymentId: paymentId,
-      });
+  const deposit = await recordCashDeposit(deliveryPartnerId, {
+    orderId,
+    paymentId,
+    amount,
+    paymentMethod: isRazorpayConfigured() ? "razorpay" : "cash",
+  });
 
   return {
     deposit,

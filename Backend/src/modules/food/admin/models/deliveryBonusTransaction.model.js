@@ -9,7 +9,8 @@ const deliveryBonusTransactionSchema = new mongoose.Schema(
             index: true
         },
         transactionId: { type: String, required: true, trim: true, unique: true, index: true },
-        amount: { type: Number, required: true, min: 0 },
+        /** Negative for admin corrections that reduce the rider's pocket balance. */
+        amount: { type: Number, required: true },
         reference: { type: String, trim: true, default: '' },
         createdByAdminId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }
     },

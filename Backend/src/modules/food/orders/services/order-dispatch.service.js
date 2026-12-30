@@ -336,10 +336,15 @@ export async function tryAutoAssign(orderId, options = {}) {
       action: "offered",
     }));
 
-    order.dispatch.status = "unassigned";
-    order.dispatch.deliveryPartnerId = null;
-    order.dispatch.offeredTo.push(...offeredToEntries);
-    await order.save();
+    await FoodOrder.updateOne(
+      { _id: order._id },
+      { $push: { "dispatch.offeredTo": { $each: offeredToEntries } } },
+    );
+    // A rider may have accepted while the offers were being sent; that acceptance must stay.
+    await FoodOrder.updateOne(
+      { _id: order._id, "dispatch.status": "assigned", "dispatch.acceptedAt": null },
+      { $set: { "dispatch.status": "unassigned", "dispatch.deliveryPartnerId": null } },
+    );
 
     // Re-check in 60s
     await addOrderJob(

@@ -196,7 +196,8 @@ const SubscriptionFlow = () => {
                 }
 
                 const options = {
-                    key: import.meta.env.VITE_RAZORPAY_KEY_ID || key,
+                    // The key must belong to the account that created the order, so the server's one comes first.
+                    key: key || import.meta.env.VITE_RAZORPAY_KEY_ID,
                     amount: amount,
                     currency: 'INR',
                     name: "Minutekart",
@@ -217,7 +218,7 @@ const SubscriptionFlow = () => {
                                 navigate('/dudhwala/my-plans');
                             }
                         } catch (err) {
-                            toast.error('Payment verification failed');
+                            toast.error(err.response?.data?.message || 'Payment verification failed');
                         } finally {
                             setProcessing(false);
                         }

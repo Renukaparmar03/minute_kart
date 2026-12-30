@@ -52,8 +52,16 @@ export function computeRestaurantCommissionAmount(baseAmount, rule) {
   return { commissionAmount, commissionType, commissionValue, baseAmount: safeBase };
 }
 
+/** What the restaurant itself sold. Mixed orders also contain a seller's quick items, which are not the restaurant's sale. */
+export function getRestaurantSubtotal(orderDoc) {
+  if (orderDoc?.orderType !== 'mixed') return Number(orderDoc?.pricing?.subtotal ?? 0) || 0;
+  return (orderDoc.items || [])
+    .filter((item) => item?.type === 'food')
+    .reduce((sum, item) => sum + (Number(item.price) || 0) * (Number(item.quantity) || 0), 0);
+}
+
 export async function getRestaurantCommissionSnapshot(orderDoc) {
-  const baseAmount = Number(orderDoc?.pricing?.subtotal ?? 0) || 0;
+  const baseAmount = getRestaurantSubtotal(orderDoc);
   const restaurantIdRaw =
     orderDoc?.restaurantId?._id ?? orderDoc?.restaurantId ?? null;
 
@@ -152,7 +160,7 @@ export async function createInitialTransaction(order) {
         Number.isFinite(restaurantCommissionFromOrder) && restaurantCommissionFromOrder > 0
             ? restaurantCommissionFromOrder
             : (commissionAmount || 0);
-    const restaurantNet = (order.pricing?.subtotal || 0) + (order.pricing?.packagingFee || 0) - restaurantCommission;
+    const restaurantNet = getRestaurantSubtotal(order) + (order.pricing?.packagingFee || 0) - restaurantCommission;
     const platformNetProfit = (order.pricing?.platformFee || 0) + (order.pricing?.deliveryFee || 0) + restaurantCommission - riderShare;
 
     const transaction = new FoodTransaction({
@@ -236,6 +244,10 @@ export async function updateTransactionStatus(orderId, kind, details = {}) {
     if (!transaction) return null;
 
     if (details.status) transaction.status = details.status;
+    if (details.paymentMethod) {
+        transaction.paymentMethod = details.paymentMethod;
+        transaction.payment.method = details.paymentMethod;
+    }
     if (details.razorpayPaymentId) transaction.gateway.razorpayPaymentId = details.razorpayPaymentId;
     if (details.razorpaySignature) transaction.gateway.razorpaySignature = details.razorpaySignature;
     

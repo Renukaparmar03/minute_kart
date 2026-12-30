@@ -39,8 +39,8 @@ import {
 import { FoodDeliveryWithdrawal } from '../../delivery/models/foodDeliveryWithdrawal.model.js';
 import { FoodDeliveryWallet } from '../../delivery/models/deliveryWallet.model.js';
 import { FoodDeliveryCashDeposit } from '../../delivery/models/foodDeliveryCashDeposit.model.js';
-import { initiateRazorpayRefund } from '../../orders/helpers/razorpay.helper.js';
-import { refundWalletBalance, refundWalletOrderPayment } from '../../user/services/userWallet.service.js';
+import { refundOnlineOrder } from '../../orders/services/orderRefund.service.js';
+import { refundWalletOrderPayment } from '../../user/services/userWallet.service.js';
 import * as foodTransactionService from '../../orders/services/foodTransaction.service.js';
 import { getDeliveryPartnerWalletEnhanced } from '../../delivery/services/deliveryFinance.service.js';
 import {
@@ -1845,8 +1845,6 @@ export async function upsertFeeSettings(body) {
 
         if (body.gstRate === null) $unset.gstRate = 1;
         else if (body.gstRate !== undefined) $set.gstRate = body.gstRate;
-        if (body.mixedOrderDistanceLimit !== undefined) $set.mixedOrderDistanceLimit = body.mixedOrderDistanceLimit;
-        if (body.mixedOrderAngleLimit !== undefined) $set.mixedOrderAngleLimit = body.mixedOrderAngleLimit;
 
         if (body.isActive !== undefined) $set.isActive = body.isActive;
 
@@ -1867,8 +1865,6 @@ export async function upsertFeeSettings(body) {
     if (body.freeDeliveryThreshold !== undefined && body.freeDeliveryThreshold !== null) payload.freeDeliveryThreshold = body.freeDeliveryThreshold;
     if (body.platformFee !== undefined && body.platformFee !== null) payload.platformFee = body.platformFee;
     if (body.gstRate !== undefined && body.gstRate !== null) payload.gstRate = body.gstRate;
-    if (body.mixedOrderDistanceLimit !== undefined) payload.mixedOrderDistanceLimit = body.mixedOrderDistanceLimit;
-    if (body.mixedOrderAngleLimit !== undefined) payload.mixedOrderAngleLimit = body.mixedOrderAngleLimit;
 
     const created = await FoodFeeSettings.create(payload);
     return created.toObject();
@@ -4326,7 +4322,7 @@ export async function creditEarningAddonHistory(historyId, notes) {
     if (amountToCredit > 0) {
         await FoodDeliveryWallet.findOneAndUpdate(
             { deliveryPartnerId: doc.deliveryPartnerId },
-            { $inc: { balance: amountToCredit, totalEarnings: amountToCredit } },
+            { $inc: { balance: amountToCredit, totalBonus: amountToCredit } },
             { upsert: true }
         );
 
@@ -4833,24 +4829,36 @@ export async function getWithdrawals(query = {}) {
     return { requests, total, page, limit };
 }
 
+/** Accepts the wording of both admin panels; anything else must not reach the withdrawal record. */
+function normalizeWithdrawalDecision(status) {
+    const value = String(status || '').trim().toLowerCase();
+    if (['approved', 'processed', 'settled'].includes(value)) return 'approved';
+    if (['rejected', 'denied', 'failed'].includes(value)) return 'rejected';
+    throw new ValidationError('Status must be approved or rejected');
+}
+
 export async function updateWithdrawalStatus(id, { status, adminNote, rejectionReason, transactionId }) {
     if (!id || !mongoose.Types.ObjectId.isValid(id)) throw new ValidationError('Invalid withdrawal ID');
     
     const update = {
-        status: String(status).toLowerCase(),
+        status: normalizeWithdrawalDecision(status),
         adminNote,
         rejectionReason,
         transactionId,
         processedAt: new Date()
     };
 
-    const updated = await FoodRestaurantWithdrawal.findByIdAndUpdate(
-        id,
+    // Only a pending request can be decided, and only once.
+    const updated = await FoodRestaurantWithdrawal.findOneAndUpdate(
+        { _id: id, status: 'pending' },
         { $set: update },
         { new: true }
     ).populate('restaurantId', 'restaurantName').lean();
 
-    if (!updated) throw new ValidationError('Withdrawal request not found');
+    if (!updated) {
+        const existing = await FoodRestaurantWithdrawal.findById(id).select('status').lean();
+        throw new ValidationError(existing ? `Withdrawal is already ${existing.status}` : 'Withdrawal request not found');
+    }
     return updated;
 }
 
@@ -4895,43 +4903,42 @@ export async function getDeliveryWithdrawals(query = {}) {
 
 export async function updateDeliveryWithdrawalStatus(id, { status, adminNote, rejectionReason, transactionId }) {
     if (!id || !mongoose.Types.ObjectId.isValid(id)) throw new ValidationError('Invalid withdrawal ID');
-    
-    const update = {
-        status: String(status).toLowerCase(),
-        adminNote,
-        rejectionReason,
-        transactionId,
-        processedAt: new Date()
-    };
 
-    const existing = await FoodDeliveryWithdrawal.findById(id).lean();
-    if (!existing) throw new ValidationError('Withdrawal request not found');
-    if (existing.status !== 'pending') throw new ValidationError(`Withdrawal is already ${existing.status}`);
+    const decision = normalizeWithdrawalDecision(status);
+    // Claim the request first so a double click can never debit the wallet twice.
+    const claimed = await FoodDeliveryWithdrawal.findOneAndUpdate(
+        { _id: id, status: 'pending' },
+        { $set: { status: decision, adminNote, rejectionReason, transactionId, processedAt: new Date() } },
+        { new: true }
+    ).populate('deliveryPartnerId', 'name phone profilePartnerId').lean();
+    if (!claimed) {
+        const existing = await FoodDeliveryWithdrawal.findById(id).select('status').lean();
+        throw new ValidationError(existing ? `Withdrawal is already ${existing.status}` : 'Withdrawal request not found');
+    }
 
-    // If approved, deduct from wallet balance using central transaction service FIRST
-    // so if it fails, the withdrawal request status is not updated to 'approved'
-    if (status.toLowerCase() === 'approved' || status.toLowerCase() === 'processed') {
-        const amount = Number(existing.amount || 0);
-        if (amount > 0) {
+    if (decision === 'approved') {
+        try {
+            const owner = await FoodDeliveryWithdrawal.findById(id).select('deliveryPartnerId').lean();
             await debitWallet({
                 entityType: 'deliveryBoy',
-                entityId: existing.deliveryPartnerId?._id || existing.deliveryPartnerId,
-                amount: amount,
-                description: `Withdrawal Approved - ${existing.orderId || existing._id}`,
+                entityId: owner.deliveryPartnerId,
+                amount: Number(claimed.amount),
+                description: `Withdrawal Approved - ${claimed._id}`,
                 category: 'settlement_payout',
-                metadata: { withdrawalId: existing._id, transactionId },
+                metadata: { withdrawalId: claimed._id, transactionId },
                 allowNegative: true
             });
+        } catch (err) {
+            // Not debited: put the request back so admin can retry.
+            await FoodDeliveryWithdrawal.updateOne(
+                { _id: id, status: 'approved' },
+                { $set: { status: 'pending' }, $unset: { processedAt: '' } }
+            );
+            throw err;
         }
     }
 
-    const updated = await FoodDeliveryWithdrawal.findByIdAndUpdate(
-        id,
-        { $set: update },
-        { new: true }
-    ).populate('deliveryPartnerId', 'name phone profilePartnerId').lean();
-
-    return updated;
+    return claimed;
 }
 
 /**
@@ -4994,20 +5001,25 @@ export async function getDeliveryWallets(query = {}) {
 export async function updateDeliveryBoyWallet(dto) {
     const { deliveryId, pocketBalance, cashInHand } = dto;
     const wallet = await getDeliveryPartnerWalletEnhanced(deliveryId);
+    const targetPocket = Number(pocketBalance ?? wallet.pocketBalance);
+    const targetCash = Number(cashInHand ?? wallet.cashInHand);
+    if (![targetPocket, targetCash].every((value) => Number.isFinite(value) && value >= 0)) {
+        throw new ValidationError('Pocket balance and cash in hand must be 0 or more');
+    }
     
     // Adjust Pocket Balance via Bonus/Adjustment
-    const pocketDiff = Number(pocketBalance) - wallet.pocketBalance;
+    const pocketDiff = targetPocket - wallet.pocketBalance;
     if (Math.abs(pocketDiff) > 0.01) {
         await DeliveryBonusTransaction.create({
             deliveryPartnerId: deliveryId,
             amount: pocketDiff,
-            reason: 'Admin manual adjustment',
+            reference: 'Admin manual adjustment',
             transactionId: generateBonusTransactionId()
         });
     }
     
     // Adjust Cash In Hand via Deposit/Adjustment (Deposit reduces cashInHand)
-    const cashDiff = wallet.cashInHand - Number(cashInHand);
+    const cashDiff = wallet.cashInHand - targetCash;
     if (Math.abs(cashDiff) > 0.01) {
         await FoodDeliveryCashDeposit.create({
             deliveryPartnerId: deliveryId,
@@ -5215,6 +5227,10 @@ export async function processRefund(orderId, refundAmount, refundTo) {
         throw new ValidationError('Refund is only available for prepaid orders');
     }
 
+    if (order.payment?.status !== 'paid') {
+        throw new ValidationError('No payment was received for this order, so there is nothing to refund');
+    }
+
     const requestedPartial = Math.abs(normalizedAmount - totalAmount) > 0.009;
     const userCancelledOnlineAfterWindow =
         String(order.orderStatus) === 'cancelled_by_user' &&
@@ -5240,89 +5256,40 @@ export async function processRefund(orderId, refundAmount, refundTo) {
         : refundTo === 'wallet' || refundTo === 'gateway'
             ? refundTo
             : requestedRefundMethod || 'gateway';
-    const processedAt = new Date();
 
     if (isWalletPayment) {
         const refunded = await refundWalletOrderPayment(order.userId, order._id, 'Order refund');
         if (!refunded) {
             throw new ValidationError('No wallet amount is left to refund for this order');
         }
-    } else if (normalizedRefundMethod === 'wallet') {
-        await refundWalletBalance(
-            order.userId,
-            normalizedAmount,
-            'Order refund',
+        await FoodOrder.updateOne(
+            { _id: order._id },
             {
-                orderId: String(order._id),
-                orderReadableId: String(order.orderId || ''),
-                source: 'admin_manual_refund'
+                $set: {
+                    'payment.status': 'refunded',
+                    'payment.refund.status': 'processed',
+                    'payment.refund.amount': refunded,
+                    'payment.refund.refundId': `wallet_refund_${order._id}`,
+                    'payment.refund.processedMethod': 'wallet',
+                    'payment.refund.processedAt': new Date()
+                }
             }
         );
-    }
-
-    if (normalizedRefundMethod === 'wallet') {
-        order.payment.status = 'refunded';
-        order.payment.refund = {
-            status: 'processed',
-            amount: normalizedAmount,
-            refundId: `wallet_refund_${Date.now()}`,
-            requestedMethod: requestedRefundMethod || normalizedRefundMethod,
-            processedMethod: 'wallet',
-            requestedAt: existingRefund?.requestedAt || processedAt,
-            requestedByUser: Boolean(existingRefund?.requestedByUser),
-            reason: existingRefund?.reason || '',
-            processedAt
-        };
-    } else {
-        const paymentId = order.payment?.razorpay?.paymentId;
-        if (!paymentId) {
-            throw new ValidationError('Original payment reference not found for this online order');
-        }
-
-        const refundResult = await initiateRazorpayRefund(paymentId, normalizedAmount);
-        if (!refundResult?.success) {
-            order.payment.refund = {
-                status: 'failed',
-                amount: normalizedAmount,
-                requestedMethod: requestedRefundMethod || normalizedRefundMethod,
-                processedMethod: 'gateway',
-                requestedAt: existingRefund?.requestedAt || processedAt,
-                requestedByUser: Boolean(existingRefund?.requestedByUser),
-                reason: existingRefund?.reason || ''
-            };
-            await order.save();
-            throw new ValidationError(refundResult?.error || 'Failed to process Razorpay refund');
-        }
-
-        order.payment.status = 'refunded';
-        order.payment.refund = {
-            status: 'processed',
-            amount: normalizedAmount,
-            refundId: refundResult.refundId || '',
-            requestedMethod: requestedRefundMethod || normalizedRefundMethod,
-            processedMethod: 'gateway',
-            requestedAt: existingRefund?.requestedAt || processedAt,
-            requestedByUser: Boolean(existingRefund?.requestedByUser),
-            reason: existingRefund?.reason || '',
-            processedAt
-        };
-    }
-
-    await order.save();
-
-    try {
         await foodTransactionService.updateTransactionStatus(order._id, 'refunded', {
             status: 'refunded',
-            note:
-                normalizedAmount < totalAmount
-                    ? `Partial refund of ₹${normalizedAmount.toFixed(2)} processed by admin`
-                    : `Full refund of ₹${normalizedAmount.toFixed(2)} processed by admin`,
+            note: `Refund of ₹${refunded.toFixed(2)} processed by admin`,
             recordedByRole: 'ADMIN'
+        }).catch(() => {});
+    } else {
+        const result = await refundOnlineOrder(order._id, {
+            amount: normalizedAmount,
+            destination: normalizedRefundMethod,
+            role: 'ADMIN',
+            note: `${requestedPartial ? 'Partial' : 'Full'} refund of ₹${normalizedAmount.toFixed(2)} processed by admin`
         });
-    } catch (_err) {
-        // Keep the refund completed even if finance history sync needs follow-up.
+        if (!result.success) throw new ValidationError(result.error || 'Failed to process refund');
     }
 
-    return order.toObject();
+    return (await FoodOrder.findById(order._id)).toObject();
 }
 

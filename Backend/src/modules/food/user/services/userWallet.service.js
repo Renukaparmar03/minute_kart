@@ -2,7 +2,7 @@ import mongoose from 'mongoose';
 import { ValidationError } from '../../../../core/auth/errors.js';
 import { FoodUser } from '../../../../core/users/user.model.js';
 import { FoodUserWallet } from '../models/userWallet.model.js';
-import { createRazorpayOrder, getRazorpayKeyId, isRazorpayConfigured, verifyPaymentSignature } from '../../orders/helpers/razorpay.helper.js';
+import { createRazorpayOrder, fetchRazorpayOrder, getRazorpayKeyId, isRazorpayConfigured, verifyPaymentSignature } from '../../orders/helpers/razorpay.helper.js';
 
 const syncUserWalletBalance = async (userId, balance) => {
     const numericBalance = Math.max(0, Number(balance) || 0);
@@ -25,23 +25,41 @@ const ensureWallet = async (userId) => {
     return created;
 };
 
+/**
+ * Adds one credit entry and its amount in a single update, so parallel credits are never lost.
+ * `unless` is matched against existing entries: when one matches, nothing is credited and false is returned.
+ */
+const creditWalletAtomically = async (userId, entry, { inc = {}, unless = null } = {}) => {
+    const { userId: oid } = await ensureWallet(userId);
+    const wallet = await FoodUserWallet.findOneAndUpdate(
+        { userId: oid, ...(unless ? { transactions: { $not: { $elemMatch: unless } } } : {}) },
+        {
+            $inc: { balance: entry.amount, ...inc },
+            $push: { transactions: { $each: [entry], $position: 0 } }
+        },
+        { new: true }
+    );
+    if (!wallet) return false;
+    await syncUserWalletBalance(oid, wallet.balance);
+    return true;
+};
+
 export const creditReferralReward = async (userId, amountInr, metadata = {}) => {
     const amount = Number(amountInr);
     if (!Number.isFinite(amount) || amount <= 0) {
         return { wallet: await getUserWallet(userId) };
     }
-    const wallet = await ensureWallet(userId);
-    wallet.transactions.unshift({
-        type: 'addition',
-        amount,
-        status: 'Completed',
-        description: 'Referral reward',
-        metadata: { source: 'referral_reward', ...(metadata || {}) }
-    });
-    wallet.balance = Number(wallet.balance || 0) + amount;
-    wallet.referralEarnings = Number(wallet.referralEarnings || 0) + amount;
-    await wallet.save();
-    await syncUserWalletBalance(userId, wallet.balance);
+    await creditWalletAtomically(
+        userId,
+        {
+            type: 'addition',
+            amount,
+            status: 'Completed',
+            description: 'Referral reward',
+            metadata: { source: 'referral_reward', ...(metadata || {}) }
+        },
+        { inc: { referralEarnings: amount } }
+    );
     return { wallet: await getUserWallet(userId) };
 };
 
@@ -74,6 +92,8 @@ export const getUserWallet = async (userId) => {
     };
 };
 
+const topupReceiptPrefix = (userId) => `wallet_topup_${String(userId).slice(-8)}_`;
+
 export const createWalletTopupOrder = async (userId, amountInr) => {
     if (!userId || !mongoose.Types.ObjectId.isValid(String(userId))) {
         throw new ValidationError('User not found');
@@ -101,10 +121,13 @@ export const createWalletTopupOrder = async (userId, amountInr) => {
         };
     }
 
-    const receipt = `wallet_topup_${String(userId).slice(-8)}_${Date.now()}`;
+    const receipt = `${topupReceiptPrefix(userId)}${Date.now()}`;
     
     try {
-        const order = await createRazorpayOrder(amountPaise, 'INR', receipt);
+        const order = await createRazorpayOrder(amountPaise, 'INR', receipt, {
+            type: 'wallet_topup',
+            userId: String(userId)
+        });
 
         return {
             razorpay: {
@@ -120,47 +143,57 @@ export const createWalletTopupOrder = async (userId, amountInr) => {
     }
 };
 
+/** Credits a paid top-up exactly once per Razorpay order. The amount is what Razorpay charged, never what the client sent. */
+const creditWalletTopup = (userId, { amount, orderId, paymentId, signature = null, dev = false }) =>
+    creditWalletAtomically(
+        userId,
+        {
+            type: 'addition',
+            amount,
+            status: 'Completed',
+            description: dev ? 'Wallet top-up (dev)' : 'Wallet top-up',
+            metadata: { source: 'wallet_topup', mode: dev ? 'dev' : 'razorpay' },
+            razorpayOrderId: orderId,
+            razorpayPaymentId: paymentId,
+            razorpaySignature: signature
+        },
+        { unless: { razorpayOrderId: orderId } }
+    );
+
+/** Webhook path: credits the top-up when the customer's app never came back to verify it. */
+export const creditWalletTopupFromWebhook = (userId, { amount, orderId, paymentId }) =>
+    creditWalletTopup(userId, { amount, orderId, paymentId });
+
 export const verifyWalletTopupPayment = async (userId, payload) => {
     const orderId = String(payload?.razorpayOrderId || '').trim();
     const paymentId = String(payload?.razorpayPaymentId || '').trim();
     const signature = String(payload?.razorpaySignature || '').trim();
-    const amount = Number(payload?.amount);
 
     if (!orderId) throw new ValidationError('razorpayOrderId is required');
     if (!paymentId) throw new ValidationError('razorpayPaymentId is required');
     if (!signature) throw new ValidationError('razorpaySignature is required');
-    if (!Number.isFinite(amount) || amount <= 0) throw new ValidationError('amount is required');
 
-    const wallet = await ensureWallet(userId);
-    const existing = wallet.transactions.find((t) => String(t.razorpayOrderId || '') === orderId);
-    if (existing && String(existing.status).toLowerCase() === 'completed') {
+    if (!isRazorpayConfigured()) {
+        // Without gateway keys there is no payment to check, so never hand out balance on a live server.
+        if (process.env.NODE_ENV === 'production') {
+            throw new ValidationError('Online payment is not available right now');
+        }
+        const amount = Number(payload?.amount);
+        if (!Number.isFinite(amount) || amount <= 0) throw new ValidationError('amount is required');
+        await creditWalletTopup(userId, { amount, orderId, paymentId, signature, dev: true });
         return { wallet: await getUserWallet(userId) };
     }
 
-    // If razorpay not configured (dev), accept and credit wallet.
-    const ok = isRazorpayConfigured()
-        ? verifyPaymentSignature(orderId, paymentId, signature)
-        : true;
-    if (!ok) {
+    if (!verifyPaymentSignature(orderId, paymentId, signature)) {
         throw new ValidationError('Payment verification failed');
     }
 
-    // Store ONLY after payment is verified.
-    wallet.transactions.unshift({
-        type: 'addition',
-        amount,
-        status: 'Completed',
-        description: isRazorpayConfigured() ? 'Wallet top-up' : 'Wallet top-up (dev)',
-        metadata: { source: 'wallet_topup', mode: isRazorpayConfigured() ? 'razorpay' : 'dev' },
-        razorpayOrderId: orderId,
-        razorpayPaymentId: paymentId,
-        razorpaySignature: signature
-    });
+    const rzOrder = await fetchRazorpayOrder(orderId);
+    if (!String(rzOrder?.receipt || '').startsWith(topupReceiptPrefix(userId))) {
+        throw new ValidationError('This payment does not belong to your wallet top-up');
+    }
 
-    wallet.balance = Number(wallet.balance || 0) + amount;
-    await wallet.save();
-    await syncUserWalletBalance(userId, wallet.balance);
-
+    await creditWalletTopup(userId, { amount: Number(rzOrder.amount) / 100, orderId, paymentId, signature });
     return { wallet: await getUserWallet(userId) };
 };
 
@@ -239,25 +272,30 @@ export const refundWalletOrderPayment = async (userId, orderMongoId, description
     return amount;
 };
 
-export const refundWalletBalance = async (userId, amountInr, description = 'Order refund', metadata = {}) => {
+/** Credits a refund. With `oncePerOrder`, a second refund for the same metadata.orderId is ignored. */
+export const refundWalletBalance = async (
+    userId,
+    amountInr,
+    description = 'Order refund',
+    metadata = {},
+    { oncePerOrder = false } = {}
+) => {
     const amount = Number(amountInr);
     if (!Number.isFinite(amount) || amount <= 0) {
         return { wallet: await getUserWallet(userId) };
     }
 
-    const wallet = await ensureWallet(userId);
-    wallet.transactions.unshift({
-        type: 'refund',
-        amount,
-        status: 'Completed',
-        description,
-        metadata: { source: 'order_refund', ...(metadata || {}) }
-    });
-
-    wallet.balance = Number(wallet.balance) + amount;
-    await wallet.save();
-    await syncUserWalletBalance(userId, wallet.balance);
+    await creditWalletAtomically(
+        userId,
+        {
+            type: 'refund',
+            amount,
+            status: 'Completed',
+            description,
+            metadata: { source: 'order_refund', ...(metadata || {}) }
+        },
+        oncePerOrder ? { unless: { type: 'refund', 'metadata.orderId': metadata.orderId } } : {}
+    );
 
     return { wallet: await getUserWallet(userId) };
 };
-

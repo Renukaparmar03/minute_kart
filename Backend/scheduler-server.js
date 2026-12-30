@@ -2,17 +2,20 @@ import { connectDB, disconnectDB } from './src/config/db.js';
 import { validateConfig } from './src/config/validateEnv.js';
 import { logger } from './src/utils/logger.js';
 import { expireExpiredOffers } from './src/modules/food/admin/services/admin.service.js';
+import { activateDueScheduledOrders } from './src/modules/food/orders/services/order.service.js';
 import { syncExpiredFssaiNotifications } from './src/modules/food/restaurant/services/fssaiExpiry.service.js';
 import { initMilkPlanCron } from './src/modules/dudhwala/jobs/milkPlan.job.js';
 
 let expireOffersInterval = null;
 let fssaiExpiryInterval = null;
+let scheduledOrdersInterval = null;
 
 const gracefulShutdown = async (signal) => {
     logger.info(`${signal} received, starting graceful shutdown of Scheduler server`);
     try {
         if (expireOffersInterval) clearInterval(expireOffersInterval);
         if (fssaiExpiryInterval) clearInterval(fssaiExpiryInterval);
+        if (scheduledOrdersInterval) clearInterval(scheduledOrdersInterval);
         await disconnectDB();
         logger.info('Graceful shutdown of Scheduler server complete');
         process.exit(0);
@@ -57,6 +60,17 @@ const startSchedulerServer = async () => {
 
         // 3. Milk Subscription Automation
         initMilkPlanCron();
+
+        // 4. Send scheduled orders to the restaurant 15 minutes before their slot (also works without the queue)
+        const runScheduledOrders = async () => {
+            try {
+                await activateDueScheduledOrders();
+            } catch (err) {
+                logger.error(`Scheduled orders error: ${err.message}`);
+            }
+        };
+        runScheduledOrders();
+        scheduledOrdersInterval = setInterval(runScheduledOrders, 60 * 1000);
 
         process.on('SIGINT', () => gracefulShutdown('SIGINT'));
         process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));

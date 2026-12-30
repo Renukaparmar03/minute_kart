@@ -1560,6 +1560,32 @@ const CheckoutPage = () => {
     setShowShareModal(false);
   };
 
+  // The discount depends on the cart, so work it out again whenever the cart total changes.
+  const couponCode = selectedCoupon?.code || "";
+  useEffect(() => {
+    if (!couponCode || !cart.length) return undefined;
+    let stale = false;
+    customerApi
+      .validateCoupon({ code: couponCode, cartTotal, items: cart, customerId: user?._id })
+      .then((res) => {
+        if (stale || !res.data?.success) return;
+        setSelectedCoupon((current) =>
+          current?.code === couponCode ? { ...current, ...res.data.result } : current,
+        );
+      })
+      .catch((error) => {
+        // Only a refusal removes the coupon. On a network error the server still checks it at checkout.
+        const status = error.response?.status;
+        if (stale || (status !== 400 && status !== 404)) return;
+        setSelectedCoupon(null);
+        showToast(error.response?.data?.message || "Coupon removed", "error");
+      });
+    return () => {
+      stale = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cartTotal, couponCode]);
+
   const handleApplyCoupon = async (coupon) => {
     try {
       const payload = {
@@ -1727,6 +1753,7 @@ const CheckoutPage = () => {
         items: getCheckoutOrderItems(),
         address: buildAddressForOrder(),
         paymentMode: selectedPayment === "cash" ? "COD" : selectedPayment === "wallet" ? "WALLET" : "ONLINE",
+        couponCode: selectedCoupon?.code || undefined,
         discountTotal: discountAmount,
         taxTotal: gstAmount,
         platformFee: platformFee,
@@ -1757,7 +1784,12 @@ const CheckoutPage = () => {
         const placedOrderId =
           order?.orderId || order?.orderNumber || order?.id || order?._id || "";
 
-        if ((selectedPayment === "razorpay" || selectedPayment === "online") && razorpayData) {
+        const isOnlinePayment = orderData.paymentMode === "ONLINE";
+        if (isOnlinePayment && !razorpayData) {
+          try { await customerApi.cancelOrder(placedOrderId); } catch (e) {}
+          throw new Error("Payment gateway is not ready. Please try again.");
+        }
+        if (isOnlinePayment) {
           try {
             const companyName = await getCompanyNameAsync();
             const userName = userProfile?.name || user?.name || "Customer";
@@ -1808,12 +1840,12 @@ const CheckoutPage = () => {
                       });
                     }, 1200);
                   } else {
-                    showToast("Payment verification failed", "error");
+                    showToast(verifyRes.data.message || "Payment verification failed", "error");
                     navigate(getQuickOrderDetailPath(placedOrderId, false));
                   }
                 } catch (verifyError) {
-                  showToast("Payment verification failed", "error");
-                  try { await customerApi.cancelOrder(placedOrderId); } catch (e) {}
+                  // The money may already be taken, so the order is kept: the payment webhook confirms it.
+                  showToast(verifyError.response?.data?.message || "Payment verification failed", "error");
                   navigate(getQuickOrderDetailPath(placedOrderId, false));
                 }
               },

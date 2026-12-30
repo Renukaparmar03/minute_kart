@@ -1,3 +1,4 @@
+import { evaluateQuickCoupon, isCouponUsableNow } from '../services/quickCoupon.service.js';
 import { QuickCategory } from '../models/category.model.js';
 import { QuickProduct } from '../models/product.model.js';
 import { QuickReview } from '../models/review.model.js';
@@ -267,17 +268,6 @@ export const getHomeData = async (req, res) => {
 };
 
 
-// Coupons store their window as validFrom/validTill (seller/admin) or startDate/expiryDate (legacy).
-const isCouponUsableNow = (coupon, now = new Date()) => {
-  if (!coupon || coupon.isActive === false) return false;
-  if (coupon.status && String(coupon.status).toLowerCase() !== 'active') return false;
-  const from = coupon.validFrom || coupon.startDate;
-  const till = coupon.validTill || coupon.expiryDate;
-  if (from && new Date(from) > now) return false;
-  if (till && new Date(till) < now) return false;
-  return true;
-};
-
 export const getCoupons = async (_req, res) => {
   setNoCache(res);
   const now = new Date();
@@ -293,28 +283,6 @@ export const applyCoupon = async (req, res) => {
     return res.status(400).json({ success: false, message: 'Coupon code is required' });
   }
 
-  const normalizedCode = String(code).trim().toUpperCase();
-  const matches = (await getQuickCoupons()).filter(
-    (c) => String(c.code || '').toUpperCase() === normalizedCode
-  );
-
-  if (!matches.length) {
-    return res.status(404).json({ success: false, message: 'Coupon not found or expired' });
-  }
-
-  const now = new Date();
-  const usable = matches.filter((c) => isCouponUsableNow(c, now));
-  if (!usable.length) {
-    const notStarted = matches.some((c) => {
-      const from = c.validFrom || c.startDate;
-      return c.isActive !== false && from && new Date(from) > now;
-    });
-    return res.status(400).json({
-      success: false,
-      message: notStarted ? 'This coupon is not active yet' : 'This coupon has expired',
-    });
-  }
-
   // Resolve cart products server-side so seller coupons only apply to that seller's items.
   const cartItems = Array.isArray(items) ? items : [];
   const cartProductIds = cartItems
@@ -325,65 +293,24 @@ export const applyCoupon = async (req, res) => {
     : [];
   const productById = new Map(cartProducts.map((p) => [String(p._id), p]));
 
-  const sellerSubtotal = (sellerId) =>
-    cartItems.reduce((sum, item) => {
-      const id = String(item?.productId || item?.id || item?._id || '').split('::')[0];
-      const product = productById.get(id);
-      if (!product || String(product.sellerId) !== String(sellerId)) return sum;
-      const unitPrice = Number(item?.price) > 0
+  const lines = cartItems.map((item) => {
+    const id = String(item?.productId || item?.id || item?._id || '').split('::')[0];
+    const product = productById.get(id);
+    return {
+      sellerId: product?.sellerId,
+      price: Number(item?.price) > 0
         ? Number(item.price)
-        : Number(product.salePrice) > 0 ? Number(product.salePrice) : Number(product.price || 0);
-      return sum + unitPrice * Math.max(1, Number(item?.quantity || 1));
-    }, 0);
-
-  // Prefer a platform-wide coupon, otherwise the seller coupon whose seller is in the cart.
-  let coupon = usable.find((c) => !c.sellerId);
-  let total = Number(cartTotal || 0);
-  if (!coupon) {
-    coupon = usable.find((c) => sellerSubtotal(c.sellerId) > 0);
-    if (!coupon) {
-      return res.status(400).json({
-        success: false,
-        message: 'This coupon is not valid for the items in your cart',
-      });
-    }
-    total = Math.min(total || Infinity, sellerSubtotal(coupon.sellerId));
-  }
-
-  const minOrder = Number(coupon.minOrderValue || coupon.minOrder || 0);
-  if (minOrder > 0 && total < minOrder) {
-    return res.status(400).json({
-      success: false,
-      message: `Minimum order value of ₹${minOrder} required for this coupon`,
-    });
-  }
-
-  // Calculate discount
-  let discountAmount = 0;
-  const discountType = String(coupon.discountType || 'flat').toLowerCase();
-  const discountValue = Number(coupon.discountValue || coupon.discount || 0);
-  const maxDiscount = Number(coupon.maxDiscount || coupon.maxDiscountValue || 0);
-
-  if (discountType === 'percent' || discountType === 'percentage') {
-    discountAmount = Math.round((total * discountValue) / 100);
-    if (maxDiscount > 0) discountAmount = Math.min(discountAmount, maxDiscount);
-  } else {
-    discountAmount = discountValue;
-  }
-
-  discountAmount = Math.min(discountAmount, total);
-
-  return res.json({
-    success: true,
-    message: `Coupon ${coupon.code} applied successfully!`,
-    result: {
-      code: coupon.code,
-      description: coupon.description,
-      discountAmount,
-      discountType,
-      discountValue,
-    },
+        : Number(product?.salePrice) > 0 ? Number(product.salePrice) : Number(product?.price || 0),
+      quantity: product ? Math.max(1, Number(item?.quantity || 1)) : 0,
+    };
   });
+
+  try {
+    const result = await evaluateQuickCoupon({ code, cartTotal, lines });
+    return res.json({ success: true, message: `Coupon ${result.code} applied successfully!`, result });
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({ success: false, message: error.message || 'Unable to apply coupon' });
+  }
 };
 
 export const getOffers = async (_req, res) => {
