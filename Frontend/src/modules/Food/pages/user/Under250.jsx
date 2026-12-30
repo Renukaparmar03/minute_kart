@@ -9,6 +9,7 @@ import { Button } from "@food/components/ui/button"
 import { useLocationSelector } from "@food/components/user/UserLayout"
 import { useLocation } from "@food/hooks/useLocation"
 import { useZone } from "@food/hooks/useZone"
+import { shareWithImage } from "@food/utils/shareWithImage"
 import { useCart } from "@food/context/CartContext"
 import { useProfile } from "@food/context/ProfileContext"
 import PageNavbar from "@food/components/user/PageNavbar"
@@ -1031,20 +1032,13 @@ export default function Under250() {
       ? `${window.location.origin}/user/restaurants/${restaurantSlug}${itemId ? `?dish=${encodeURIComponent(itemId)}` : ""}`
       : window.location.href
 
-    try {
-      if (navigator.share) {
-        await navigator.share({
-          title: item.name || "Dish",
-          text: `Check out ${item.name || "this dish"} from ${item.restaurant || "Under 250"}`,
-          url: shareUrl,
-        })
-        return
-      }
-    } catch (error) {
-      if (error?.name === "AbortError") return
-    }
-
-    setShowShareOptions(true)
+    const result = await shareWithImage({
+      title: item.name || "Dish",
+      text: `Check out ${item.name || "this dish"} from ${item.restaurant || "Under 250"}`,
+      url: shareUrl,
+      imageUrl: item.image,
+    })
+    if (result === "unsupported") setShowShareOptions(true)
   }
 
   const handleShareOption = async (type) => {

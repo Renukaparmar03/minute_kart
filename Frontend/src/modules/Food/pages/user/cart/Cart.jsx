@@ -1193,6 +1193,8 @@ export default function Cart() {
   }, [])
 
   // Use backend pricing if available, otherwise fallback to database fee settings
+  // Set by the server when the chosen address is outside the restaurant's zone.
+  const zoneError = pricing?.deliveryZone?.deliverable === false ? pricing.deliveryZone.message : ""
   const subtotal = pricing?.subtotal || cart.reduce((sum, item) => sum + (item.price || 0) * (item.quantity || 1), 0)
   const fallbackDeliveryFee = (() => {
     if (appliedCoupon?.freeDelivery) {
@@ -1617,6 +1619,12 @@ export default function Cart() {
   const handlePlaceOrder = async () => {
     if (!hasSavedAddress) {
       toast.error("Please choose a delivery location to continue")
+      openLocationSelector()
+      return
+    }
+
+    if (zoneError) {
+      toast.error(zoneError)
       openLocationSelector()
       return
     }
@@ -2756,6 +2764,18 @@ export default function Cart() {
                         {formatFullAddress(defaultAddress) || defaultAddress?.formattedAddress || defaultAddress?.address || "Add delivery address"}
                       </p>
                     )}
+                    {zoneError && (
+                      <div role="alert" className="mt-3 rounded-xl border border-red-200 bg-red-50 dark:border-red-900/50 dark:bg-red-950/30 p-3">
+                        <p className="text-xs font-semibold text-[#DC021B]">{zoneError}</p>
+                        <button
+                          type="button"
+                          onClick={openLocationSelector}
+                          className="mt-2 text-xs font-bold text-[#DC021B] underline"
+                        >
+                          Change address
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div className="text-center py-2">
@@ -2918,7 +2938,7 @@ export default function Cart() {
             {/* Place Order Button */}
             <button
               onClick={handlePlaceOrder}
-              disabled={isPlacingOrder || (selectedPaymentMethod === "wallet" && walletBalance < total)}
+              disabled={isPlacingOrder || Boolean(zoneError) || (selectedPaymentMethod === "wallet" && walletBalance < total)}
               className="w-full bg-gradient-to-r from-[#DC021B] to-[#E23744] hover:from-[#B30216] hover:to-[#CF2834] text-white px-5 md:px-6 h-11 md:h-13 rounded-xl md:rounded-2xl font-bold shadow-lg shadow-[#DC021B]/30 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-between transition-transform active:scale-[0.98]"
             >
               {(selectedPaymentMethod === "razorpay" || selectedPaymentMethod === "wallet" || selectedPaymentMethod === "cash") && (

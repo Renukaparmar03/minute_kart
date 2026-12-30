@@ -45,7 +45,7 @@ app.get('/ready', (_req, res) => {
 });
 
 // Serve static upload images
-app.use('/uploads', express.static(uploadPath));
+app.use('/uploads', cors(), express.static(uploadPath));
 
 // Security & parsing middlewares
 app.use(helmet({

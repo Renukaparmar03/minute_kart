@@ -61,6 +61,7 @@ import {
 } from "@food/utils/foodVariants"
 import fssaiLogo from "@food/assets/fssai.png"
 import ExpandableDescription from "@food/components/user/ExpandableDescription"
+import { shareWithImage } from "@food/utils/shareWithImage"
 import { RestaurantDetailSkeleton } from "@food/components/ui/loading-skeletons"
 
 const debugLog = (...args) => {}
@@ -1508,62 +1509,33 @@ function RestaurantDetailsContent() {
     const restaurantSlug = restaurant?.slug || slug || ""
     const restaurantName = restaurant?.name || "this restaurant"
 
-    // Create share URL
-    const shareUrl = `${window.location.origin}/user/restaurants/${restaurantSlug}`
-    const shareText = `Check out ${restaurantName} on ${companyName}! ${shareUrl}`
-
-    const payload = {
-      title: restaurantName,
-      text: shareText,
-      url: shareUrl,
-    }
-
-    if (isMobileDevice()) {
-      openShareModal(payload)
-      setShowMenuOptionsSheet(false)
-      return
-    }
-
-    const shared = await tryNativeShare(payload)
-    if (shared) {
-      toast.success("Restaurant shared successfully")
-      setShowMenuOptionsSheet(false)
-      return
-    }
-
-    openShareModal(payload)
     setShowMenuOptionsSheet(false)
+    await shareOrOpenModal({
+      title: restaurantName,
+      text: `Check out ${restaurantName} on ${companyName}!`,
+      url: `${window.location.origin}/food/user/restaurants/${restaurantSlug}`,
+      imageUrl: restaurant?.profileImageUrl?.url || restaurant?.image || "",
+    })
   }
-
-
 
   // Handle share click
   const handleShareClick = async (item) => {
     const dishId = item.id || item._id
     const restaurantSlug = restaurant?.slug || slug || ""
 
-    // Create share URL
-    const shareUrl = `${window.location.origin}/user/restaurants/${restaurantSlug}?dish=${dishId}`
-    const shareText = `Check out ${item.name} from ${restaurant?.name || "this restaurant"}! ${shareUrl}`
-
-    const payload = {
+    await shareOrOpenModal({
       title: `${item.name} - ${restaurant?.name || ""}`,
-      text: shareText,
-      url: shareUrl,
-    }
+      text: `Check out ${item.name} from ${restaurant?.name || "this restaurant"}!`,
+      url: `${window.location.origin}/food/user/restaurants/${restaurantSlug}?dish=${dishId}`,
+      imageUrl: item.image,
+    })
+  }
 
-    if (isMobileDevice()) {
+  // System share sheet first (it can attach the photo); the link-only modal is the fallback.
+  const shareOrOpenModal = async (payload) => {
+    if ((await shareWithImage(payload)) === "unsupported") {
       openShareModal(payload)
-      return
     }
-
-    const shared = await tryNativeShare(payload)
-    if (shared) {
-      toast.success("Dish shared successfully")
-      return
-    }
-
-    openShareModal(payload)
   }
 
   // Copy to clipboard helper
@@ -1589,27 +1561,9 @@ function RestaurantDetailsContent() {
     }
   }
 
-  const isMobileDevice = () => {
-    if (typeof window === "undefined" || typeof navigator === "undefined") return false
-    const mobileUA = /Android|iPhone|iPad|iPod|Windows Phone|Opera Mini|IEMobile/i.test(navigator.userAgent)
-    const smallViewport = window.matchMedia?.("(max-width: 768px)")?.matches
-    return Boolean(mobileUA || smallViewport)
-  }
-
   const openShareModal = (payload) => {
     setSharePayload(payload)
     setShowShareModal(true)
-  }
-
-  const tryNativeShare = async (payload) => {
-    if (typeof navigator === "undefined" || !navigator.share) return false
-    try {
-      await navigator.share(payload)
-      return true
-    } catch (error) {
-      if (error?.name === "AbortError") return true
-      return false
-    }
   }
 
   const openShareTarget = (target) => {
@@ -1644,8 +1598,8 @@ function RestaurantDetailsContent() {
 
   const handleSystemShareFromModal = async () => {
     if (!sharePayload) return
-    const shared = await tryNativeShare(sharePayload)
-    if (shared) {
+    const result = await shareWithImage(sharePayload)
+    if (result === "shared") {
       setShowShareModal(false)
       toast.success("Shared successfully")
     }
@@ -2484,7 +2438,7 @@ function RestaurantDetailsContent() {
                                 delete dishCardRefs.current[item.id]
                               }
                             }}
-                            className={`flex flex-row-reverse items-start gap-3 px-2 py-3 border-b border-gray-100 last:border-none relative cursor-pointer transition-all duration-300 ${highlightedDishId === item.id ? "bg-red-50 ring-2 ring-[#DC021B] ring-inset dark:bg-orange-950/20" : ""}`}
+                            className={`flex gap-3 px-2 py-3 border-b border-gray-100 last:border-none relative cursor-pointer transition-all duration-300 ${highlightedDishId === item.id ? "bg-red-50 ring-2 ring-[#DC021B] ring-inset dark:bg-orange-950/20" : ""}`}
                             onClick={() => handleItemClick(item)}
                           >
                             {/* Left Side - Details */}
@@ -2710,7 +2664,7 @@ function RestaurantDetailsContent() {
                                           delete dishCardRefs.current[item.id]
                                         }
                                       }}
-                                      className={`flex flex-row-reverse items-start gap-3 px-2 py-3 border-b border-gray-100 last:border-none relative cursor-pointer transition-all duration-300 ${highlightedDishId === item.id ? "bg-red-50 ring-2 ring-[#DC021B] ring-inset dark:bg-orange-950/20" : ""}`}
+                                      className={`flex gap-3 px-2 py-3 border-b border-gray-100 last:border-none relative cursor-pointer transition-all duration-300 ${highlightedDishId === item.id ? "bg-red-50 ring-2 ring-[#DC021B] ring-inset dark:bg-orange-950/20" : ""}`}
                                       onClick={() => handleItemClick(item)}
                                     >
                                       {/* Left Side - Details */}

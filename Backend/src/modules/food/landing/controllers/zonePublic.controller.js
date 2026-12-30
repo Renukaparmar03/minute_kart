@@ -6,7 +6,7 @@ const toFinite = (v) => {
 };
 
 // Ray-casting point-in-polygon for lat/lng polygons.
-const isPointInPolygon = (lat, lng, polygon) => {
+export const isPointInPolygon = (lat, lng, polygon) => {
     if (!Array.isArray(polygon) || polygon.length < 3) return false;
     let inside = false;
     for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {

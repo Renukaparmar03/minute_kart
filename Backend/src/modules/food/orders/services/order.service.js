@@ -38,6 +38,7 @@ import { fetchPolyline } from '../utils/googleMaps.js';
 import { getFirebaseDB } from '../../../../config/firebase.js';
 import { deductWalletBalance, refundWalletOrderPayment } from "../../user/services/userWallet.service.js";
 import { priceOrderItems } from "./order-item-pricing.service.js";
+import { checkDeliveryZone } from "./delivery-zone.service.js";
 import * as foodTransactionService from './foodTransaction.service.js';
 import { isStatusAdvance } from './order.helpers.js';
 
@@ -1701,6 +1702,7 @@ export async function calculateOrder(userId, dto) {
           sameDirection: false,
           reason: "",
         };
+  const deliveryZone = await checkDeliveryZone(sourceMap, dto.address);
 
   if (orderType === "quick") {
     const packagingFee = 0;
@@ -1729,6 +1731,7 @@ export async function calculateOrder(userId, dto) {
         currency: "INR",
         couponCode: null,
         appliedCoupon: null,
+        deliveryZone,
       },
     };
   }
@@ -1953,6 +1956,7 @@ export async function calculateOrder(userId, dto) {
         sameDirection: eligibility.sameDirection,
         eligibilityReason: eligibility.reason,
         pickupPoints,
+        deliveryZone,
       },
     };
 }
@@ -2022,6 +2026,8 @@ export async function createOrder(userId, dto) {
       `${inactiveQuickSource.sourceName || "Quick store"} is not accepting orders`,
     );
   }
+  const deliveryZone = await checkDeliveryZone(sourceMap, dto.address);
+  if (!deliveryZone.deliverable) throw new ValidationError(deliveryZone.message);
 
   const orderId = await ensureUniqueOrderId();
   const settings =
