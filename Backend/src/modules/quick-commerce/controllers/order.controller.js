@@ -1,4 +1,6 @@
 
+import { deductWalletBalance, refundWalletOrderPayment } from '../../food/user/services/userWallet.service.js';
+import { approvedProductFilter, findVariant } from '../services/productPricing.js';
 import mongoose from 'mongoose';
 import { getIO, rooms } from '../../../config/socket.js';
 import { logger } from '../../../utils/logger.js';
@@ -27,21 +29,6 @@ import {
   fetchRazorpayPayment
 } from '../../food/orders/helpers/razorpay.helper.js';
 
-const approvedProductFilter = {
-  $or: [
-    { isActive: true },
-    { isActive: { $exists: false } },
-    { status: 'active' },
-  ],
-  $and: [
-    {
-      $or: [
-        { approvalStatus: { $exists: false } },
-        { approvalStatus: 'approved' },
-      ],
-    },
-  ],
-};
 
 const resolveId = (req) => {
   if (req.user?.userId) return { userId: req.user.userId };
@@ -122,27 +109,6 @@ const normalizeDeliveryAddress = (address) => {
         }
       : {}),
   };
-};
-
-// Cart line ids carry variant._id, id, sku or name (see VariantSelectorSheet), so match on any of them.
-// Falls back to the variant name/weight the client sent (cart names look like "Product (50ml)").
-const findVariant = (product, variantKey, hints = {}) => {
-  if (!Array.isArray(product?.variants) || product.variants.length === 0) return null;
-  if (variantKey) {
-    const key = String(variantKey);
-    const byKey = product.variants.find(
-      (v) => String(v.sku || '') === key || String(v._id || '') === key || String(v.id || '') === key || String(v.name || '') === key
-    );
-    if (byKey) return byKey;
-  }
-  const label = String(hints.weight || '').trim().toLowerCase();
-  const name = String(hints.name || '').trim().toLowerCase();
-  return (
-    product.variants.find((v) => {
-      const vName = String(v.name || '').trim().toLowerCase();
-      return vName && ((label && label === vName) || (name && name.endsWith(`(${vName})`)));
-    }) || null
-  );
 };
 
 const normalizeRequestedItems = (items) => {
@@ -332,11 +298,16 @@ export const placeOrder = async (req, res) => {
       products,
     });
     const deliveryFee = Number(pricing.deliveryFee || 0);
-    const total = Number(pricing.total || 0);
+    const deliveryTip = Math.round(Math.max(0, Number(req.body?.deliveryTip) || 0) * 100) / 100;
+    const total = Number(pricing.total || 0) + deliveryTip;
     const orderNumber = `QC${Date.now().toString().slice(-8)}`;
     const isOnlinePayment = String(req.body?.paymentMode || 'COD').toUpperCase() === 'ONLINE';
-    const paymentMode = isOnlinePayment ? 'razorpay' : 'cash';
-    const sellerPaymentMode = isOnlinePayment ? 'online' : 'cash';
+    const isWalletPayment = String(req.body?.paymentMode || '').toUpperCase() === 'WALLET';
+    if (isWalletPayment && !idQuery.userId) {
+      return res.status(401).json({ success: false, message: 'Please login to pay from your wallet' });
+    }
+    const paymentMode = isOnlinePayment ? 'razorpay' : isWalletPayment ? 'wallet' : 'cash';
+    const sellerPaymentMode = isOnlinePayment || isWalletPayment ? 'online' : 'cash';
     // Seller must receive/track every order regardless of payment mode (COD/online).
     // Earnings are based on delivered SellerOrders, so we always create these legs.
     const shouldFanOutSellerOrders = true;
@@ -421,9 +392,24 @@ export const placeOrder = async (req, res) => {
       });
     }
 
+    const orderMongoId = new mongoose.Types.ObjectId();
+    const chargeWallet = isWalletPayment && total > 0;
+    if (chargeWallet) {
+      try {
+        await deductWalletBalance(idQuery.userId, total, `Payment for order #${orderNumber}`, {
+          orderId: String(orderMongoId),
+          orderReadableId: orderNumber,
+        });
+      } catch (walletError) {
+        await releaseQuickStock(stockReservation.reserved);
+        return res.status(400).json({ success: false, message: walletError.message });
+      }
+    }
+
     let order;
     try {
       order = await QuickOrder.create({
+      _id: orderMongoId,
       orderType: 'quick',
       orderId: orderNumber,
       sessionId: idQuery.sessionId || '',
@@ -450,12 +436,13 @@ export const placeOrder = async (req, res) => {
         ...pricing,
         subtotal,
         total,
+        deliveryTip,
       },
       deliveryAddress,
       timeSlot: req.body?.timeSlot || 'now',
       payment: {
         method: paymentMode,
-        status: paymentMode === 'razorpay' ? 'created' : 'cod_pending',
+        status: paymentMode === 'razorpay' ? 'created' : paymentMode === 'wallet' ? 'paid' : 'cod_pending',
         amountDue: Math.max(0, total),
       },
       orderStatus: 'placed',
@@ -475,6 +462,9 @@ export const placeOrder = async (req, res) => {
       });
     } catch (createError) {
       await releaseQuickStock(stockReservation.reserved);
+      if (chargeWallet) {
+        await refundWalletOrderPayment(idQuery.userId, orderMongoId, `Order #${orderNumber} could not be placed`);
+      }
       throw createError;
     }
 

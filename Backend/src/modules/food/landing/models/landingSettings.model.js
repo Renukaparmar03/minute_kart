@@ -14,6 +14,11 @@ const foodLandingSettingsSchema = new mongoose.Schema(
             type: String,
             default: ''
         },
+        // [{ url, publicId }] - headerVideoUrl mirrors the first entry for older app builds
+        headerVideos: {
+            type: [mongoose.Schema.Types.Mixed],
+            default: []
+        },
         headerImages: {
             type: [mongoose.Schema.Types.Mixed],
             default: []

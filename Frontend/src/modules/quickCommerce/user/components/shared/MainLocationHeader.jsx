@@ -346,6 +346,29 @@ const MainLocationHeader = ({
     navigate(searchPath);
   };
 
+  // Listen in place (like the food header) and open search only once something is heard.
+  const [isListening, setIsListening] = useState(false);
+  const handleVoiceSearch = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      alert("Voice search is not supported in this browser.");
+      return;
+    }
+
+    const recognition = new SpeechRecognition();
+    recognition.lang = "en-IN";
+    recognition.onstart = () => setIsListening(true);
+    recognition.onend = () => setIsListening(false);
+    recognition.onresult = (event) => {
+      const transcript = event.results[0][0].transcript;
+      if (transcript) navigate(searchPath, { state: { query: transcript } });
+    };
+    recognition.start();
+  };
+
   const handleSearchKeyDown = (e) => {
     if (e.key === "Enter") {
       navigate(searchPath, { state: { query: e.target.value } });
@@ -667,7 +690,7 @@ const MainLocationHeader = ({
           {showCategories && categories.length > 0 && (
             <div className="relative z-10 space-y-1 pt-1 mt-1">
               {/* Compact Search Bar integrated into Categories Section */}
-              <div className="px-2 md:px-0 md:max-w-2xl md:mx-auto pt-1 pb-1">
+              <div className="px-3.5 md:px-0 md:max-w-2xl md:mx-auto pt-1 pb-1">
                 <motion.div
                   onClick={handleSearchClick}
                   whileHover={{ scale: 1.01 }}
@@ -680,9 +703,16 @@ const MainLocationHeader = ({
                     readOnly
                     className="flex-1 min-w-0 truncate bg-transparent border-none outline-none pl-3 text-slate-800 dark:text-white font-bold placeholder:text-gray-500 dark:placeholder:text-neutral-400 text-[15px] cursor-pointer"
                   />
-                  <div className="shrink-0 flex items-center gap-2 pl-2">
+                  <button
+                    type="button"
+                    aria-label="Voice search"
+                    onClick={handleVoiceSearch}
+                    className={cn(
+                      "shrink-0 flex items-center justify-center ml-2 p-1.5 rounded-full border-0 bg-transparent",
+                      isListening && "bg-red-50 scale-110 animate-pulse",
+                    )}>
                     <MicIcon className="text-[#1f2937] dark:text-neutral-300" sx={{ fontSize: 20 }} />
-                  </div>
+                  </button>
                 </motion.div>
               </div>
 

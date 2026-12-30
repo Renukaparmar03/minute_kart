@@ -113,6 +113,7 @@ export const getPublicLandingSettingsController = async (req, res, next) => {
         const payload = {
             ...settings,
             headerVideoPublicId: undefined,
+            headerVideos: (settings?.headerVideos || []).map((video) => video?.url).filter(Boolean),
             headerImagesPublicIds: undefined,
             headerImages: settings?.headerImages || [],
             recommendedRestaurantIds: undefined,

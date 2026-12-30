@@ -152,6 +152,7 @@ export default function RestaurantsList() {
     gstAddress: "",
     // FSSAI
     fssaiNumber: "",
+    fssaiLegalName: "",
     fssaiExpiry: "",
     // Bank
     accountNumber: "",
@@ -1206,6 +1207,7 @@ export default function RestaurantsList() {
       // FSSAI
       fssaiNumber: restaurant.fssaiNumber || restaurant.onboarding?.step3?.fssai?.registrationNumber || "",
       fssaiExpiry: fssaiExpiryVal,
+      fssaiLegalName: restaurant.fssaiLegalName || "",
       // Bank
       accountNumber: restaurant.accountNumber || restaurant.onboarding?.step3?.bank?.accountNumber || "",
       ifscCode: restaurant.ifscCode || restaurant.onboarding?.step3?.bank?.ifscCode || "",
@@ -1312,6 +1314,7 @@ export default function RestaurantsList() {
       payload.gstLegalName = (detailsForm.gstLegalName || "").trim()
       payload.gstAddress = (detailsForm.gstAddress || "").trim()
       payload.fssaiNumber = (detailsForm.fssaiNumber || "").trim()
+      payload.fssaiLegalName = (detailsForm.fssaiLegalName || "").trim()
       if (detailsForm.fssaiExpiry) {
         payload.fssaiExpiry = detailsForm.fssaiExpiry
       }
@@ -2024,6 +2027,10 @@ export default function RestaurantsList() {
                     <div>
                       <label className="block text-xs text-slate-500 mb-1">FSSAI License / Reg Number</label>
                       <input type="text" value={detailsForm.fssaiNumber || ""} onChange={(e) => setDetailsForm((prev) => ({ ...prev, fssaiNumber: e.target.value }))} className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm" placeholder="e.g. 100123456789" />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-500 mb-1">FSSAI Legal Name</label>
+                      <input type="text" value={detailsForm.fssaiLegalName || ""} onChange={(e) => setDetailsForm((prev) => ({ ...prev, fssaiLegalName: e.target.value }))} className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm" placeholder="Name printed on the license" />
                     </div>
                     <div>
                       <label className="block text-xs text-slate-500 mb-1">FSSAI Expiry Date</label>

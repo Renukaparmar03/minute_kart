@@ -1,8 +1,6 @@
 import os
 from PIL import Image
 
-import utils.transport
-import utils.session
 def remove_background_and_autocrop(rgba, threshold=25):
     data = rgba.getdata()
     newData = []

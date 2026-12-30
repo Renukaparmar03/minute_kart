@@ -1,0 +1,38 @@
+// Short "magic" chime played when a restaurant or delivery partner accepts the order.
+// Synthesised with Web Audio so no audio file is needed.
+
+const playedKeys = new Set()
+let audioContext = null
+
+export function playOrderAcceptedSound(key) {
+  // Several hook instances receive the same socket event; play once per order + acceptor.
+  if (playedKeys.has(key)) return
+  playedKeys.add(key)
+
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext
+  if (!AudioContextClass) return
+
+  try {
+    audioContext = audioContext || new AudioContextClass()
+    audioContext.resume?.().catch(() => {})
+
+    const start = audioContext.currentTime + 0.05
+    // Rising sparkle: C6, E6, G6, C7
+    const notes = [1046.5, 1318.5, 1568, 2093]
+    notes.forEach((frequency, index) => {
+      const at = start + index * 0.11
+      const oscillator = audioContext.createOscillator()
+      const gain = audioContext.createGain()
+      oscillator.type = "sine"
+      oscillator.frequency.value = frequency
+      gain.gain.setValueAtTime(0.0001, at)
+      gain.gain.exponentialRampToValueAtTime(0.25, at + 0.02)
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.7)
+      oscillator.connect(gain).connect(audioContext.destination)
+      oscillator.start(at)
+      oscillator.stop(at + 0.75)
+    })
+  } catch (error) {
+    if (import.meta.env.DEV) console.warn("Order accepted sound failed:", error)
+  }
+}

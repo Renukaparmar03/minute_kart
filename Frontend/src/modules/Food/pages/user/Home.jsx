@@ -51,6 +51,7 @@ import {
   RestaurantCardSkeleton,
   RestaurantGridSkeleton,
 } from "@food/components/ui/loading-skeletons";
+import bagImage from "@/assets/Gemini_Generated_Image_i9f6i1i9f6i1i9f6-removebg-preview.png";
 import { useProfile } from "@food/context/ProfileContext";
 import { useCart } from "@food/context/CartContext";
 import { HorizontalCarousel } from "@food/components/ui/horizontal-carousel";
@@ -258,7 +259,7 @@ export default function Home() {
   // --- UI Effects ---
   useEffect(() => {
     setSelectedCategory("all");
-  }, [location, activeTab]);
+  }, [effectiveZoneId, activeTab]);
 
   useEffect(() => {
     const intervalId = setInterval(() => setAvailabilityTick(Date.now()), 60000);
@@ -656,6 +657,7 @@ export default function Home() {
             vegMode={vegMode}
             onVegModeChange={handleVegModeChange}
             headerVideoUrl={landing.videoUrl}
+            headerVideos={landing.videos}
             headerImages={landing.headerImages}
             quickThemeColor={quickThemeColor}
             hideExtras={hideExtras}
@@ -1008,6 +1010,13 @@ export default function Home() {
                 selectedCategory={selectedCategory}
               />
             </Suspense>
+
+            {/* Delivery bag at the end of the list, same as the quick home page */}
+            {!restaurants.hasMore && !restaurants.loading && (
+              <div className="md:hidden -mt-6 flex justify-center pb-2">
+                <img src={bagImage} alt="Delivery Bag" loading="lazy" className="w-32 h-32 object-contain drop-shadow-lg" />
+              </div>
+            )}
           </motion.div>
         ) : activeTab === "quick" ? (
           <motion.div
@@ -1113,10 +1122,15 @@ export default function Home() {
             {/* Category horizontal rail */}
             <div className="flex gap-4 overflow-x-auto scrollbar-hide px-4" style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
               {categories.display.map((category, index) => (
-                <Link
+                <button
                   key={category.id || index}
-                  to={`/user/category/${category.slug || category.name.toLowerCase().replace(/\s+/g, "-")}`}
-                  className="flex-shrink-0 flex flex-col items-center gap-1 group w-[64px]"
+                  type="button"
+                  onClick={() => setSelectedCategory(category.slug || category.name.toLowerCase().replace(/\s+/g, "-"))}
+                  className={`flex-shrink-0 flex flex-col items-center gap-1 group w-[64px] pb-1 border-b-2 ${
+                    selectedCategory === (category.slug || category.name.toLowerCase().replace(/\s+/g, "-"))
+                      ? "border-[#DC021B]"
+                      : "border-transparent"
+                  }`}
                 >
                   <div className="w-[46px] h-[46px] transition-transform group-hover:scale-105 flex items-center justify-center">
                     <OptimizedImage
@@ -1129,7 +1143,7 @@ export default function Home() {
                   <span className="text-[10px] font-bold text-gray-700 dark:text-gray-300 truncate w-full text-center uppercase tracking-wide">
                     {category.name}
                   </span>
-                </Link>
+                </button>
               ))}
             </div>
           </motion.div>

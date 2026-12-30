@@ -1708,7 +1708,10 @@ export const getAdminFinanceTransactions = async (req, res) => {
     const result = orders.map(order => {
       const so = sellerOrderMap[order.orderId];
       const sellerName = so?.sellerId?.shopName || so?.sellerId?.name || order.pickupPoints?.[0]?.sourceName || 'N/A';
-      const sellerEarning = so?.pricing?.receivable || (order.pricing?.total - (order.pricing?.deliveryFee || 0) - (order.pricing?.platformFee || 0));
+      const sellerEarning = so?.pricing?.receivable || (order.pricing?.total - (order.pricing?.deliveryFee || 0) - (order.pricing?.platformFee || 0) - (order.pricing?.deliveryTip || 0));
+      // riderEarning already includes the tip only for delivered online orders.
+      const tipInRiderEarning = order.orderStatus === 'delivered' && order.payment?.method !== 'cash';
+      const tipOutsideEarning = tipInRiderEarning ? 0 : (order.pricing?.deliveryTip || 0);
       
       const customerName = order.userId?.name || order.customerName || order.deliveryAddress?.fullName || 'N/A';
       const deliveryBoyName = order.dispatch?.deliveryPartnerId?.name || 'Unassigned';
@@ -1733,7 +1736,7 @@ export const getAdminFinanceTransactions = async (req, res) => {
         },
         sellerEarning,
         deliveryEarning: order.riderEarning || 0,
-        adminEarning: Math.max(0, (order.pricing?.payableTotal || order.pricing?.total || 0) - sellerEarning - (order.riderEarning || 0)),
+        adminEarning: Math.max(0, (order.pricing?.payableTotal || order.pricing?.total || 0) - sellerEarning - (order.riderEarning || 0) - tipOutsideEarning),
         items: order.items?.map(i => `${i.name} (x${i.quantity})`).join(', ') || ''
       };
     });

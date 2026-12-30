@@ -420,6 +420,32 @@ orderSchema.post('save', function releaseQuickStockOnCancel(doc) {
         .catch(() => {});
 });
 
+orderSchema.post('save', async function refundWalletOnCancel(doc) {
+    if (doc?.payment?.method !== 'wallet' || !String(doc?.orderStatus || '').startsWith('cancelled')) return;
+    try {
+        const { refundWalletOrderPayment } = await import('../../user/services/userWallet.service.js');
+        const amount = await refundWalletOrderPayment(doc.userId, doc._id, `Refund for order #${doc.orderId}`);
+        if (!amount) return;
+        await doc.constructor.updateOne(
+            { _id: doc._id },
+            {
+                $set: {
+                    'payment.status': 'refunded',
+                    'payment.refund': {
+                        status: 'processed',
+                        amount,
+                        refundId: `wallet_refund_${doc._id}`,
+                        processedMethod: 'wallet',
+                        processedAt: new Date()
+                    }
+                }
+            }
+        );
+    } catch (err) {
+        console.error(`Wallet refund failed for order ${doc.orderId}:`, err);
+    }
+});
+
 export const FoodOrder = mongoose.model('FoodOrder', orderSchema, 'food_orders');
 
 const settingsSchema = new mongoose.Schema(

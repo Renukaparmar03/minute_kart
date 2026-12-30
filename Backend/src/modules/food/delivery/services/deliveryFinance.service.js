@@ -69,6 +69,8 @@ export const getDeliveryPartnerWalletEnhanced = async (deliveryPartnerId) => {
           _id: null,
           cashCollected: {
             $sum: {
+              // The rider keeps the cash tip, so it is not owed back to the company.
+              $subtract: [{
               $let: {
                 vars: {
                   amountDue: { $ifNull: ["$payment.amountDue", 0] },
@@ -125,6 +127,7 @@ export const getDeliveryPartnerWalletEnhanced = async (deliveryPartnerId) => {
                   ],
                 },
               },
+              }, { $ifNull: ["$pricing.deliveryTip", 0] }],
             },
           },
         },

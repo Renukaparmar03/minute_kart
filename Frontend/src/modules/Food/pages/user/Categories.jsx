@@ -68,8 +68,11 @@ export default function Categories() {
     fetchCategories();
   }, [zoneId, BACKEND_ORIGIN]);
 
-  const filteredCategories = categories.filter((cat) =>
-    (cat.name || "").toLowerCase().includes(searchQuery.toLowerCase())
+  // "All" is a home filter, not a category, so it is not listed here
+  const filteredCategories = categories.filter(
+    (cat) =>
+      (cat.slug || "").toLowerCase() !== "all" &&
+      (cat.name || "").toLowerCase().includes(searchQuery.toLowerCase())
   );
 
   return (

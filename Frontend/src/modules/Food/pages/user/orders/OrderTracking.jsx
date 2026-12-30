@@ -2238,7 +2238,7 @@ export default function OrderTracking() {
         animate={{ opacity: 1 }}
       >
         {/* Navigation bar */}
-        <div className="flex items-center justify-between px-4 pt-6 pb-3">
+        <div className="flex items-center justify-between gap-2 px-4 pt-[calc(env(safe-area-inset-top,0px)+2.5rem)] pb-3">
           <Link to={backPath}>
             <motion.button
               className="w-10 h-10 flex items-center justify-center"
@@ -2247,7 +2247,7 @@ export default function OrderTracking() {
               <ArrowLeft className="w-6 h-6" />
             </motion.button>
           </Link>
-          <h2 className="font-semibold text-lg">{order.restaurant}</h2>
+          <h2 className="min-w-0 flex-1 truncate text-center font-semibold text-lg">{order.restaurant}</h2>
           <div className="w-10 h-10"></div>
         </div>
 
@@ -2994,6 +2994,13 @@ export default function OrderTracking() {
                 <div className="flex justify-between items-center text-sm text-green-600 dark:text-green-400 font-medium">
                   <span>Discount Applied</span>
                   <span>-₹{Number(order.discount).toFixed(2)}</span>
+                </div>
+              )}
+
+              {Number(order?.deliveryTip) > 0 && (
+                <div className="flex justify-between items-center text-sm text-pink-600 dark:text-pink-400 font-medium">
+                  <span>Delivery Partner Tip</span>
+                  <span>₹{Number(order.deliveryTip).toFixed(2)}</span>
                 </div>
               )}
 

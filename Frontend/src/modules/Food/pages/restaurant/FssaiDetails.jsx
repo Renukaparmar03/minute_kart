@@ -101,6 +101,13 @@ export default function FssaiDetails() {
             </p>
           </div>
 
+          {restaurantData?.fssaiLegalName && (
+            <div>
+              <p className="text-xs text-gray-500 mb-1">Legal name</p>
+              <p className="text-sm font-semibold text-gray-900">{restaurantData.fssaiLegalName}</p>
+            </div>
+          )}
+
           <div className="border-t border-dashed border-gray-200" />
 
           <div className="flex items-center justify-between">

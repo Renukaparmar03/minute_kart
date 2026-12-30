@@ -36,6 +36,8 @@ import { getIO, rooms } from '../../../../config/socket.js';
 import { addOrderJob } from '../../../../queues/producers/order.producer.js';
 import { fetchPolyline } from '../utils/googleMaps.js';
 import { getFirebaseDB } from '../../../../config/firebase.js';
+import { deductWalletBalance, refundWalletOrderPayment } from "../../user/services/userWallet.service.js";
+import { priceOrderItems } from "./order-item-pricing.service.js";
 import * as foodTransactionService from './foodTransaction.service.js';
 import { isStatusAdvance } from './order.helpers.js';
 
@@ -1622,7 +1624,7 @@ export async function updateDispatchSettings(dispatchMode, adminId) {
 
 // ----- Calculate (validation + return pricing from payload) -----
 export async function calculateOrder(userId, dto) {
-  const items = normalizeOrderItems(dto.items, dto.orderType);
+  const items = await priceOrderItems(normalizeOrderItems(dto.items, dto.orderType), userId, dto);
 
   if (dto.isCustomCake) {
     if (!dto.customCakeRequestId) {
@@ -1957,7 +1959,7 @@ export async function calculateOrder(userId, dto) {
 
 // ----- Create order -----
 export async function createOrder(userId, dto) {
-  const items = normalizeOrderItems(dto.items, dto.orderType);
+  const items = await priceOrderItems(normalizeOrderItems(dto.items, dto.orderType), userId, dto);
 
   if (dto.isCustomCake) {
     if (!dto.customCakeRequestId) {
@@ -2054,48 +2056,36 @@ export async function createOrder(userId, dto) {
           ? "single"
           : "split";
 
-  // Ensure pricing is present and consistent.
-  const computedSubtotal = items.reduce((sum, item) => {
-    const price = Number(item?.price);
-    const qty = Number(item?.quantity);
-    if (!Number.isFinite(price) || !Number.isFinite(qty)) return sum;
-    return sum + Math.max(0, price) * Math.max(0, qty);
-  }, 0);
-  const normalizedPricing = {
-    subtotal: Number(dto.pricing?.subtotal ?? computedSubtotal),
-    tax: Number(dto.pricing?.tax ?? 0),
-    packagingFee: Number(dto.pricing?.packagingFee ?? 0),
-    deliveryFee: Number(dto.pricing?.deliveryFee ?? 0),
-    platformFee: Number(dto.pricing?.platformFee ?? 0),
-    discount: Number(dto.pricing?.discount ?? 0),
-    total: Number(dto.pricing?.total ?? 0),
-    currency: String(dto.pricing?.currency || "INR"),
-  };
-  const computedTotal = Math.max(
-    0,
-    (Number.isFinite(normalizedPricing.subtotal)
-      ? normalizedPricing.subtotal
-      : 0) +
-      (Number.isFinite(normalizedPricing.tax) ? normalizedPricing.tax : 0) +
-      (Number.isFinite(normalizedPricing.packagingFee)
-        ? normalizedPricing.packagingFee
-        : 0) +
-      (Number.isFinite(normalizedPricing.deliveryFee)
-        ? normalizedPricing.deliveryFee
-        : 0) +
-      (Number.isFinite(normalizedPricing.platformFee)
-        ? normalizedPricing.platformFee
-        : 0) -
-      (Number.isFinite(normalizedPricing.discount)
-        ? normalizedPricing.discount
-        : 0),
+  // The amount charged is always worked out here; the client total is only used to detect stale carts.
+  const { pricing: serverPricing } = await calculateOrder(userId, {
+    ...dto,
+    couponCode: dto.pricing?.couponCode || undefined,
+  });
+  const deliveryOption = serverPricing.deliveryOptions?.find(
+    (option) => option.code === requestedDeliveryFleet,
   );
-  if (
-    !Number.isFinite(normalizedPricing.total) ||
-    normalizedPricing.total <= 0
-  ) {
-    normalizedPricing.total = computedTotal;
+  const normalizedPricing = {
+    subtotal: serverPricing.subtotal,
+    tax: serverPricing.tax,
+    packagingFee: serverPricing.packagingFee,
+    deliveryFee: deliveryOption?.deliveryFee ?? serverPricing.deliveryFee,
+    platformFee: serverPricing.platformFee,
+    discount: serverPricing.discount,
+    total: deliveryOption?.total ?? serverPricing.total,
+    currency: serverPricing.currency,
+  };
+  // Never charge more than the customer was shown (1 rupee covers rounding).
+  if (normalizedPricing.total - Number(dto.pricing?.total || 0) > 1) {
+    throw new ValidationError(
+      `Prices have changed. The new total is ₹${normalizedPricing.total.toFixed(2)}. Please refresh your cart and try again.`,
+    );
   }
+  const appliedCouponCode = serverPricing.appliedCoupon?.code || "";
+
+  // Client total excludes the tip; add it here so the customer is actually charged for it.
+  normalizedPricing.deliveryTip =
+    Math.round(Math.max(0, Number(dto.pricing?.deliveryTip) || 0) * 100) / 100;
+  normalizedPricing.total += normalizedPricing.deliveryTip;
 
   const payment = {
     method: paymentMethod,
@@ -2278,7 +2268,22 @@ export async function createOrder(userId, dto) {
     }
   }
 
-  await order.save();
+  // Take the money before the order exists; give it back if saving fails.
+  const chargeWallet = isWallet && normalizedPricing.total > 0;
+  if (chargeWallet) {
+    await deductWalletBalance(userId, normalizedPricing.total, `Payment for order #${orderId}`, {
+      orderId: String(order._id),
+      orderReadableId: orderId,
+    });
+  }
+  try {
+    await order.save();
+  } catch (err) {
+    if (chargeWallet) {
+      await refundWalletOrderPayment(order.userId, order._id, `Order #${orderId} could not be placed`);
+    }
+    throw err;
+  }
 
   if (order.isCustomCake && (isCash || isWallet)) {
     await FoodCustomCakeRequest.findByIdAndUpdate(order.customCakeRequestId, {
@@ -2360,9 +2365,7 @@ export async function createOrder(userId, dto) {
   } catch {
     // Don't block order placement on socket failures.
   }
-  const couponCode = dto.pricing?.couponCode
-    ? String(dto.pricing.couponCode).trim().toUpperCase()
-    : "";
+  const couponCode = appliedCouponCode;
   if ((orderType === "food" || orderType === "mixed") && couponCode) {
     const offer = await FoodOffer.findOne({ couponCode }).lean();
     if (offer) {
@@ -4076,6 +4079,14 @@ export async function completeDelivery(orderId, deliveryPartnerId, body = {}) {
     }
   }
 
+  // Online tip goes to the rider's wallet. A cash tip is already in the rider's hand.
+  const deliveryTip = Number(order.pricing?.deliveryTip || 0);
+  const creditTip =
+    from !== "delivered" && order.payment.method !== "cash" && deliveryTip > 0;
+  if (creditTip) {
+    order.riderEarning = Number(order.riderEarning || 0) + deliveryTip;
+  }
+
   order.orderStatus = "delivered";
   order.payment.status = "paid"; 
   order.deliveryState = {
@@ -4101,6 +4112,12 @@ export async function completeDelivery(orderId, deliveryPartnerId, body = {}) {
   });
 
   await order.save();
+  if (creditTip) {
+    await FoodTransaction.updateOne(
+      { orderId: order._id },
+      { $set: { "amounts.riderShare": order.riderEarning } },
+    );
+  }
   emitOrderUpdate(order, deliveryPartnerId);
   const ledgerKind =
     payMethod === "cash" && prevPayStatus === "cod_pending"

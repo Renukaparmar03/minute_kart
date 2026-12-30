@@ -7,7 +7,11 @@ import { CheckCircle, ArrowRight, Wallet, History, Star } from 'lucide-react';
  * Post-delivery success screen.
  */
 export const OrderSummaryModal = ({ order, onDone }) => {
-  const earnings = order?.earnings || order?.riderEarning || (order?.orderAmount * 0.1) || 0;
+  // After completion the server's riderEarning already includes an online tip.
+  const earnings = (order?.orderStatus === 'delivered' && order?.riderEarning) ||
+    order?.earnings || order?.riderEarning || (order?.orderAmount * 0.1) || 0;
+  const tip = Number(order?.pricing?.deliveryTip || 0);
+  const isCashTip = order?.payment?.method === 'cash';
 
   return (
     <div className="fixed inset-0 z-[160] bg-[#86bf24] overflow-y-auto">
@@ -33,6 +37,13 @@ export const OrderSummaryModal = ({ order, onDone }) => {
             </div>
             
             <p className="text-gray-950 text-6xl font-bold mb-6 tracking-tighter">₹{Number(earnings).toFixed(2)}</p>
+            {tip > 0 && (
+              <p className="-mt-3 mb-5 text-sm font-bold text-pink-600">
+                {isCashTip
+                  ? `+ ₹${tip.toFixed(2)} cash tip - keep it`
+                  : `Includes ₹${tip.toFixed(2)} customer tip`}
+              </p>
+            )}
             
             <div className="flex items-center justify-center gap-3 py-3 bg-[#f3f9e8] rounded-2xl text-[#66941a] text-sm font-bold border border-[#e6f4cf]">
               <Wallet className="w-5 h-5" />

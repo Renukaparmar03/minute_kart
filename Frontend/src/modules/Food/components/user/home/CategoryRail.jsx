@@ -246,7 +246,7 @@ const CategoryRail = memo(({
 
         {/* See All link at the end */}
         <Link
-          to={`/user/category/${selectedCategory || 'all'}`}
+          to="/food/user/categories"
           className="flex-shrink-0 flex flex-col items-center gap-2 group outline-none"
         >
           <div className="w-[58px] h-[58px] sm:w-[68px] sm:h-[68px] rounded-full transition-transform group-hover:scale-110 flex items-center justify-center bg-[#FFF0F1] dark:bg-red-950/30">

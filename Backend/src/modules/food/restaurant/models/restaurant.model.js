@@ -146,6 +146,10 @@ const restaurantSchema = new mongoose.Schema(
     fssaiNumber: {
       type: String,
     },
+    fssaiLegalName: {
+      type: String,
+      trim: true,
+    },
     fssaiExpiry: {
       type: Date,
     },

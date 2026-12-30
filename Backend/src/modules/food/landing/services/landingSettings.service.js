@@ -2,6 +2,16 @@ import { v2 as cloudinary } from 'cloudinary';
 import { uploadBufferDetailed } from '../../../../services/cloudinary.service.js';
 import { FoodLandingSettings } from '../models/landingSettings.model.js';
 
+// Uploads are stored locally, so this Cloudinary cleanup (for old assets) can throw
+// synchronously when no credentials are configured. It must never fail the request.
+const destroyQuietly = async (publicId, resourceType) => {
+    try {
+        await cloudinary.uploader.destroy(publicId, { resource_type: resourceType });
+    } catch {
+        // ignore
+    }
+};
+
 export const getLandingSettings = async () => {
     let doc = await FoodLandingSettings.findOne().lean();
     if (!doc) {
@@ -18,6 +28,20 @@ export const updateLandingSettings = async (payload) => {
     return doc;
 };
 
+// Videos saved before multi-upload only have the single headerVideoUrl field.
+const getStoredHeaderVideos = (settings) => {
+    if (settings?.headerVideos?.length) return [...settings.headerVideos];
+    return settings?.headerVideoUrl
+        ? [{ url: settings.headerVideoUrl, publicId: settings.headerVideoPublicId || '' }]
+        : [];
+};
+
+const saveHeaderVideos = (videos) => updateLandingSettings({
+    headerVideos: videos,
+    headerVideoUrl: videos[0]?.url || '',
+    headerVideoPublicId: videos[0]?.publicId || ''
+});
+
 export const uploadLandingHeaderVideo = async (file) => {
     if (!file?.buffer) {
         throw new Error('Video file is required');
@@ -29,31 +53,25 @@ export const uploadLandingHeaderVideo = async (file) => {
         resourceType: 'video'
     });
 
-    if (existing?.headerVideoPublicId) {
-        await cloudinary.uploader
-            .destroy(existing.headerVideoPublicId, { resource_type: 'video' })
-            .catch(() => {});
-    }
-
-    return updateLandingSettings({
-        headerVideoUrl: uploaded?.secure_url || '',
-        headerVideoPublicId: uploaded?.public_id || ''
-    });
+    return saveHeaderVideos([
+        ...getStoredHeaderVideos(existing),
+        { url: uploaded.secure_url, publicId: uploaded.public_id || '' }
+    ]);
 };
 
-export const deleteLandingHeaderVideo = async () => {
+// Removes one video when an index is given, otherwise all of them.
+export const deleteLandingHeaderVideo = async (videoIndex) => {
     const existing = await getLandingSettings();
+    const videos = getStoredHeaderVideos(existing);
 
-    if (existing?.headerVideoPublicId) {
-        await cloudinary.uploader
-            .destroy(existing.headerVideoPublicId, { resource_type: 'video' })
-            .catch(() => {});
+    if (videoIndex === undefined) return saveHeaderVideos([]);
+
+    const idx = Number(videoIndex);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= videos.length) {
+        throw new Error('Invalid video index');
     }
-
-    return updateLandingSettings({
-        headerVideoUrl: '',
-        headerVideoPublicId: ''
-    });
+    videos.splice(idx, 1);
+    return saveHeaderVideos(videos);
 };
 
 export const uploadLandingHeaderImages = async (files) => {
@@ -98,9 +116,7 @@ export const deleteLandingHeaderImage = async (imageIndex) => {
 
     const publicId = currentPublicIds[idx];
     if (publicId) {
-        await cloudinary.uploader
-            .destroy(publicId, { resource_type: 'image' })
-            .catch(() => {});
+        await destroyQuietly(publicId, 'image');
     }
 
     currentImages.splice(idx, 1);
@@ -124,9 +140,7 @@ export const uploadCartBanner = async (file) => {
     });
 
     if (existing?.cartBannerImagePublicId) {
-        await cloudinary.uploader
-            .destroy(existing.cartBannerImagePublicId, { resource_type: 'image' })
-            .catch(() => {});
+        await destroyQuietly(existing.cartBannerImagePublicId, 'image');
     }
 
     return updateLandingSettings({
@@ -139,9 +153,7 @@ export const deleteCartBanner = async () => {
     const existing = await getLandingSettings();
 
     if (existing?.cartBannerImagePublicId) {
-        await cloudinary.uploader
-            .destroy(existing.cartBannerImagePublicId, { resource_type: 'image' })
-            .catch(() => {});
+        await destroyQuietly(existing.cartBannerImagePublicId, 'image');
     }
 
     return updateLandingSettings({

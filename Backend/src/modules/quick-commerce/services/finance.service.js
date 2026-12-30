@@ -121,7 +121,18 @@ export async function getQuickCommerceFinanceSummary() {
         $subtract: [
           payableAmountExpr,
           {
-            $add: [sellerEarningPerOrderExpr, deliveryEarningPerOrderExpr],
+            $add: [
+              sellerEarningPerOrderExpr,
+              deliveryEarningPerOrderExpr,
+              // Cash tips stay with the rider (online tips are already in riderEarning).
+              {
+                $cond: [
+                  { $eq: ["$payment.method", "cash"] },
+                  { $ifNull: ["$pricing.deliveryTip", 0] },
+                  0,
+                ],
+              },
+            ],
           },
         ],
       },

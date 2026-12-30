@@ -181,26 +181,24 @@ export default function QuickSharedCart({ initialAddress = null, addressMode = "
       return;
     }
 
-    const subtotalValue = quickCart.reduce(
-      (sum, item) => sum + Number(item.price || 0) * Number(item.quantity || 1),
-      0,
-    );
-    const deliveryFeeValue = 25;
-    const platformFeeValue = 0;
-    const taxValue = 0;
-    const totalValue = subtotalValue + deliveryFeeValue + platformFeeValue + taxValue;
-
-    setPricing({
-      subtotal: subtotalValue,
-      deliveryFee: deliveryFeeValue,
-      platformFee: platformFeeValue,
-      tax: taxValue,
-      discount: 0,
-      packagingFee: 0,
-      total: totalValue,
-      currency: "INR",
-    });
-    setIsPricingLoading(false);
+    let cancelled = false;
+    setIsPricingLoading(true);
+    orderAPI
+      .calculateOrder({ orderType: "quick", items: mapCartItemsToPayload(quickCart) })
+      .then((response) => {
+        if (!cancelled) setPricing(response?.data?.data?.pricing || null);
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        setPricing(null);
+        toast.error(error?.response?.data?.message || "Couldn't calculate the bill");
+      })
+      .finally(() => {
+        if (!cancelled) setIsPricingLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [quickCart]);
 
   const subtotal = pricing?.subtotal || quickCart.reduce((sum, item) => sum + Number(item.price || 0) * Number(item.quantity || 1), 0);

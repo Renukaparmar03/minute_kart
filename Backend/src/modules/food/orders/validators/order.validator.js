@@ -44,7 +44,8 @@ const pricingSchema = z.object({
     deliveryTip: z.number().min(0).optional(),
     discount: z.number().min(0).optional(),
     total: z.number().min(0),
-    currency: z.string().optional()
+    currency: z.string().optional(),
+    couponCode: z.string().nullable().optional()
 });
 
 export function validateCalculateOrderDto(body) {

@@ -12,6 +12,7 @@ export default function FssaiUpdate() {
   const navigate = useNavigate()
   const goBack = useRestaurantBackNavigation()
   const [fssaiNumber, setFssaiNumber] = useState("")
+  const [fssaiLegalName, setFssaiLegalName] = useState("")
   const [fssaiExpiry, setFssaiExpiry] = useState("")
   const [originalExpiry, setOriginalExpiry] = useState("")
   const [uploadedFile, setUploadedFile] = useState(null)
@@ -29,6 +30,7 @@ export default function FssaiUpdate() {
         const data = response?.data?.data?.restaurant || response?.data?.restaurant
         if (data) {
           setFssaiNumber(data.fssaiNumber || "")
+          setFssaiLegalName(data.fssaiLegalName || "")
           // Format date for input YYYY-MM-DD
           if (data.fssaiExpiry) {
             const date = new Date(data.fssaiExpiry)
@@ -111,6 +113,7 @@ export default function FssaiUpdate() {
       // 2. Update profile
       const response = await restaurantAPI.updateProfile({
         fssaiNumber: fssaiNumber.trim(),
+        fssaiLegalName: fssaiLegalName.trim(),
         fssaiExpiry: fssaiExpiry,
         fssaiImage: imageUrl
       })
@@ -174,6 +177,19 @@ export default function FssaiUpdate() {
             className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm placeholder-gray-400 focus:outline-none focus:ring-1 focus:ring-black focus:border-black"
           />
           <p className="text-[10px] text-gray-500 mt-1">Exactly 14 digits required</p>
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-gray-700 mb-1">
+            Legal name on FSSAI license (optional)
+          </label>
+          <input
+            type="text"
+            value={fssaiLegalName}
+            onChange={(e) => setFssaiLegalName(e.target.value)}
+            placeholder="As printed on the license"
+            className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm placeholder-gray-400 focus:outline-none focus:ring-1 focus:ring-black focus:border-black"
+          />
         </div>
 
         <div>

@@ -170,24 +170,73 @@ export const deductWalletBalance = async (userId, amountInr, description = 'Orde
         throw new ValidationError('Invalid deduction amount');
     }
 
-    const wallet = await ensureWallet(userId);
-    if (wallet.balance < amount) {
+    const { userId: oid } = await ensureWallet(userId);
+    // Balance check and debit in one update, so two parallel orders cannot spend the same money.
+    const wallet = await FoodUserWallet.findOneAndUpdate(
+        { userId: oid, balance: { $gte: amount } },
+        {
+            $inc: { balance: -amount },
+            $push: {
+                transactions: {
+                    $each: [{
+                        type: 'deduction',
+                        amount,
+                        status: 'Completed',
+                        description,
+                        metadata: { source: 'order_payment', ...(metadata || {}) }
+                    }],
+                    $position: 0
+                }
+            }
+        },
+        { new: true }
+    );
+    if (!wallet) {
         throw new ValidationError('Insufficient wallet balance');
     }
-
-    wallet.transactions.unshift({
-        type: 'deduction',
-        amount,
-        status: 'Completed',
-        description,
-        metadata: { source: 'order_payment', ...(metadata || {}) }
-    });
-
-    wallet.balance = Number(wallet.balance) - amount;
-    await wallet.save();
-    await syncUserWalletBalance(userId, wallet.balance);
+    await syncUserWalletBalance(oid, wallet.balance);
 
     return { wallet: await getUserWallet(userId) };
+};
+
+/**
+ * Returns what was debited for an order. Safe to call repeatedly: it refunds at most once,
+ * and nothing for orders where no money was ever taken from the wallet.
+ */
+export const refundWalletOrderPayment = async (userId, orderMongoId, description = 'Order refund') => {
+    const orderId = String(orderMongoId || '');
+    const existing = await FoodUserWallet.findOne({ userId }).lean();
+    const debit = existing?.transactions?.find(
+        (t) => t.type === 'deduction' && t.metadata?.orderId === orderId
+    );
+    if (!debit) return 0;
+
+    const amount = Number(debit.amount) || 0;
+    const wallet = await FoodUserWallet.findOneAndUpdate(
+        {
+            userId,
+            transactions: { $not: { $elemMatch: { type: 'refund', 'metadata.orderId': orderId } } }
+        },
+        {
+            $inc: { balance: amount },
+            $push: {
+                transactions: {
+                    $each: [{
+                        type: 'refund',
+                        amount,
+                        status: 'Completed',
+                        description,
+                        metadata: { source: 'order_refund', orderId }
+                    }],
+                    $position: 0
+                }
+            }
+        },
+        { new: true }
+    );
+    if (!wallet) return 0;
+    await syncUserWalletBalance(userId, wallet.balance);
+    return amount;
 };
 
 export const refundWalletBalance = async (userId, amountInr, description = 'Order refund', metadata = {}) => {

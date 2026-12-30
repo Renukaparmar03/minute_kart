@@ -168,6 +168,7 @@ export default function HomeHeader({
   vegMode = false,
   onVegModeChange,
   headerVideoUrl,
+  headerVideos,
   headerImages = [],
   quickThemeColor,
   onQuickTabIntent,
@@ -198,9 +199,8 @@ export default function HomeHeader({
 
   const slides = useMemo(() => {
     const list = [];
-    if (headerVideoUrl) {
-      list.push({ type: "video", url: headerVideoUrl });
-    }
+    const videos = headerVideos?.length ? headerVideos : [headerVideoUrl];
+    videos.filter(Boolean).forEach((url) => list.push({ type: "video", url }));
     if (Array.isArray(headerImages)) {
       headerImages.forEach((img) => {
         if (img) {
@@ -218,17 +218,21 @@ export default function HomeHeader({
       });
     }
     return list;
-  }, [headerVideoUrl, headerImages]);
+  }, [headerVideoUrl, headerVideos, headerImages]);
 
   const [currentSlideIndex, setCurrentSlideIndex] = useState(0);
 
+  // With several videos, each one plays to the end; otherwise slides change every 5 seconds.
+  const playVideosFully = slides.filter((slide) => slide.type === "video").length > 1;
+  const isFullVideoSlide = playVideosFully && slides[currentSlideIndex]?.type === "video";
+
   useEffect(() => {
-    if (slides.length <= 1) return;
+    if (slides.length <= 1 || isFullVideoSlide) return;
     const interval = setInterval(() => {
       setCurrentSlideIndex((prev) => (prev + 1) % slides.length);
     }, 5000);
     return () => clearInterval(interval);
-  }, [slides.length]);
+  }, [slides.length, isFullVideoSlide]);
 
   useEffect(() => {
     return scrollY.on("change", (latest) => {
@@ -430,7 +434,8 @@ export default function HomeHeader({
                       ref={videoRef}
                       src={slide.url}
                       autoPlay
-                      loop
+                      loop={!playVideosFully}
+                      onEnded={() => setCurrentSlideIndex((prev) => (prev + 1) % slides.length)}
                       muted
                       playsInline
                       preload="metadata"

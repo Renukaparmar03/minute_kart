@@ -12,6 +12,7 @@ import {
   Search,
   MoreVertical,
   MapPin,
+  Phone,
   Clock,
   Tag,
   ChevronDown,
@@ -59,6 +60,7 @@ import {
   hasFoodVariants,
 } from "@food/utils/foodVariants"
 import fssaiLogo from "@food/assets/fssai.png"
+import ExpandableDescription from "@food/components/user/ExpandableDescription"
 import { RestaurantDetailSkeleton } from "@food/components/ui/loading-skeletons"
 
 const debugLog = (...args) => {}
@@ -510,6 +512,7 @@ function RestaurantDetailsContent() {
             distance: calculatedDistance || actualRestaurant?.distance || apiRestaurant?.distance || actualRestaurant?.distanceFromUser || apiRestaurant?.distanceFromUser || "1.2 km",
             location: formattedAddress,
             locationObject: locationObj, // Store full location object for reference
+            phone: actualRestaurant?.primaryContactNumber || apiRestaurant?.primaryContactNumber || actualRestaurant?.ownerPhone || apiRestaurant?.ownerPhone || "",
             image: normalizedCoverImages?.[0]?.url
               || normalizedCoverImages?.[0]
               || normalizedProfileImage?.url
@@ -561,6 +564,7 @@ function RestaurantDetailsContent() {
             // Menu sections for display (will be populated from menu API)
             menuSections: [],
             fssaiLicense: actualRestaurant?.fssaiNumber || apiRestaurant?.fssaiNumber || actualRestaurant?.onboarding?.step3?.fssai?.registrationNumber || apiRestaurant?.onboarding?.step3?.fssai?.registrationNumber || "",
+            fssaiLegalName: actualRestaurant?.fssaiLegalName || apiRestaurant?.fssaiLegalName || "",
             fssaiExpiry: actualRestaurant?.fssaiExpiry || apiRestaurant?.fssaiExpiry || actualRestaurant?.onboarding?.step3?.fssai?.expiryDate || apiRestaurant?.onboarding?.step3?.fssai?.expiryDate || "",
             // Onboarding data including FSSAI license
             onboarding: actualRestaurant?.onboarding || apiRestaurant?.onboarding || null,
@@ -2040,7 +2044,7 @@ function RestaurantDetailsContent() {
         }`}
     >
       {/* Header - Back, Search, Menu */}
-      <div className="px-4 sm:px-6 md:px-8 lg:px-10 xl:px-12 pt-6 md:pt-6 pb-6 relative z-20 bg-white dark:bg-[#1a1a1a]">
+      <div className="px-4 sm:px-6 md:px-8 lg:px-10 xl:px-12 pt-6 md:pt-6 pb-6 sticky top-0 z-40 bg-white dark:bg-[#1a1a1a]">
         <div className="max-w-7xl mx-auto flex items-center justify-between">
           <Button
             variant="outline"
@@ -2097,11 +2101,11 @@ function RestaurantDetailsContent() {
       <div className="bg-[#F8F9FA] dark:bg-[#0a0a0a] relative z-10 px-4 pt-4 min-h-[50vh]">
         <div className="max-w-7xl mx-auto space-y-4">
           {/* Info Card */}
-          <div className="bg-white dark:bg-[#1a1a1a] rounded-[28px] shadow-[0_10px_40px_rgb(0,0,0,0.04)] border border-gray-100 dark:border-gray-800 p-5 space-y-4">
+          <div className="bg-white dark:bg-[#1a1a1a] rounded-[28px] shadow-[0_10px_40px_rgb(0,0,0,0.04)] border border-gray-100 dark:border-gray-800 p-4 space-y-2">
             {/* Top Row: Name & Rating */}
             <div className="flex justify-between items-start">
             <div className="flex-1">
-              <h1 className="text-2xl font-extrabold text-gray-900 dark:text-white tracking-tight mb-1 leading-tight">
+              <h1 className="text-2xl font-extrabold text-gray-900 dark:text-white tracking-tight leading-tight">
                 <span>{restaurant?.name || "Unknown Restaurant"}</span>
                 <button
                   type="button"
@@ -2153,6 +2157,29 @@ function RestaurantDetailsContent() {
           <div className="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300">
             <Clock className="h-4 w-4 text-gray-400" />
             <span>{restaurant?.deliveryTime || "25-30 mins"}</span>
+          </div>
+
+          {/* Location & Call actions */}
+          <div className="flex items-center gap-2">
+            <a
+              href={getDirectionsUrl(restaurant)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex flex-1 items-center justify-center gap-2 rounded-full border border-gray-200 dark:border-gray-700 py-2 text-sm font-semibold text-gray-800 dark:text-gray-200"
+            >
+              <MapPin className="h-4 w-4 text-[#DC021B]" />
+              Location
+            </a>
+            {restaurant?.phone && (
+              <a
+                href={`tel:${String(restaurant.phone).replace(/[^\d+]/g, "")}`}
+                target="_self"
+                className="flex flex-1 items-center justify-center gap-2 rounded-full border border-gray-200 dark:border-gray-700 py-2 text-sm font-semibold text-gray-800 dark:text-gray-200"
+              >
+                <Phone className="h-4 w-4 text-[#379702]" />
+                Call
+              </a>
+            )}
           </div>
         </div>
 
@@ -2222,7 +2249,7 @@ function RestaurantDetailsContent() {
           
           {/* Filter/Category Buttons */}
           <div className="border-y border-gray-200 dark:border-gray-800 py-3 -mx-4 px-4 overflow-x-auto scrollbar-hide">
-            <div className="max-w-7xl mx-auto flex flex-col gap-2 w-max px-4">
+            <div className="max-w-7xl mx-auto flex items-center gap-2 w-max px-4">
               <div className="flex items-center gap-2 w-max">
                 <Button
                   variant="outline"
@@ -2457,7 +2484,7 @@ function RestaurantDetailsContent() {
                                 delete dishCardRefs.current[item.id]
                               }
                             }}
-                            className={`flex gap-3 px-2 py-3 border-b border-gray-100 last:border-none relative cursor-pointer transition-all duration-300 ${highlightedDishId === item.id ? "bg-red-50 ring-2 ring-[#DC021B] ring-inset dark:bg-orange-950/20" : ""}`}
+                            className={`flex flex-row-reverse items-start gap-3 px-2 py-3 border-b border-gray-100 last:border-none relative cursor-pointer transition-all duration-300 ${highlightedDishId === item.id ? "bg-red-50 ring-2 ring-[#DC021B] ring-inset dark:bg-orange-950/20" : ""}`}
                             onClick={() => handleItemClick(item)}
                           >
                             {/* Left Side - Details */}
@@ -2488,7 +2515,7 @@ function RestaurantDetailsContent() {
                                 </div>
                               )}
 
-                              <div className="flex items-center gap-3 mt-1">
+                              <div className="flex flex-col items-start gap-1 mt-1">
                                 <p className="font-semibold text-gray-900 dark:text-white">{getFoodPriceLabel(item)}</p>
                                 {/* Preparation Time - Show if available */}
                                 {item.preparationTime && String(item.preparationTime).trim() && (
@@ -2498,6 +2525,7 @@ function RestaurantDetailsContent() {
                                   </div>
                                 )}
                               </div>
+                              <ExpandableDescription text={item.description} />
 
 
                               {/* Mobile-only action buttons */}
@@ -2682,7 +2710,7 @@ function RestaurantDetailsContent() {
                                           delete dishCardRefs.current[item.id]
                                         }
                                       }}
-                                      className={`flex gap-3 px-2 py-3 border-b border-gray-100 last:border-none relative cursor-pointer transition-all duration-300 ${highlightedDishId === item.id ? "bg-red-50 ring-2 ring-[#DC021B] ring-inset dark:bg-orange-950/20" : ""}`}
+                                      className={`flex flex-row-reverse items-start gap-3 px-2 py-3 border-b border-gray-100 last:border-none relative cursor-pointer transition-all duration-300 ${highlightedDishId === item.id ? "bg-red-50 ring-2 ring-[#DC021B] ring-inset dark:bg-orange-950/20" : ""}`}
                                       onClick={() => handleItemClick(item)}
                                     >
                                       {/* Left Side - Details */}
@@ -2713,7 +2741,7 @@ function RestaurantDetailsContent() {
                                           </div>
                                         )}
 
-                                        <div className="flex items-center gap-3 mt-1">
+                                        <div className="flex flex-col items-start gap-1 mt-1">
                                           <p className="font-semibold text-gray-900 dark:text-white">{getFoodPriceLabel(item)}</p>
                                           {/* Preparation Time - Show if available */}
                                           {item.preparationTime && String(item.preparationTime).trim() && (
@@ -2723,6 +2751,7 @@ function RestaurantDetailsContent() {
                                             </div>
                                           )}
                                         </div>
+                                        <ExpandableDescription text={item.description} />
 
 
                                         {/* Mobile-only action buttons */}
@@ -4165,6 +4194,9 @@ function RestaurantDetailsContent() {
                           <img src={fssaiLogo} alt="FSSAI" className="w-9 h-7 object-contain" />
                         </div>
                         <div>
+                          {restaurant?.fssaiLegalName && (
+                            <p className="text-sm font-semibold text-gray-900 dark:text-white">{restaurant.fssaiLegalName}</p>
+                          )}
                           <p className="text-xs font-medium text-gray-500 uppercase tracking-wider mb-0.5">FSSAI License No.</p>
                           <p className="text-sm font-bold text-gray-900 dark:text-white font-mono">{restaurant.fssaiLicense}</p>
                           {restaurant?.fssaiExpiry && !Number.isNaN(new Date(restaurant.fssaiExpiry).getTime()) && (
@@ -4184,6 +4216,14 @@ function RestaurantDetailsContent() {
         )}
     </AnimatedPage>
   )
+}
+
+function getDirectionsUrl(restaurant) {
+  const location = restaurant?.locationObject || {}
+  const lat = location.latitude ?? location.coordinates?.[1]
+  const lng = location.longitude ?? location.coordinates?.[0]
+  const destination = lat && lng ? `${lat},${lng}` : `${restaurant?.name || ""} ${restaurant?.location || ""}`.trim()
+  return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}`
 }
 
 class RestaurantDetailsErrorBoundary extends Component {

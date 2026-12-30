@@ -1265,6 +1265,7 @@ export default function LandingPageManagement() {
           exploreMoreHeading: nextSettings.exploreMoreHeading || "Explore More",
           recommendedRestaurantIds: Array.isArray(nextSettings.recommendedRestaurantIds) ? nextSettings.recommendedRestaurantIds : [],
           headerVideoUrl: nextSettings.headerVideoUrl || "",
+          headerVideos: Array.isArray(nextSettings.headerVideos) ? nextSettings.headerVideos : [],
           headerImages: Array.isArray(nextSettings.headerImages) ? nextSettings.headerImages : [],
           cartBannerImage: nextSettings.cartBannerImage || ""
         })
@@ -1335,12 +1336,21 @@ export default function LandingPageManagement() {
     }
   }
 
-  const handleHeaderVideoFileSelect = async (e) => {
-    const file = e.target?.files?.[0]
-    if (!file) return
+  const applyHeaderVideos = (response) => {
+    const savedSettings = response.data.data?.settings || response.data.data || {}
+    setSettings((prev) => ({
+      ...prev,
+      headerVideoUrl: savedSettings.headerVideoUrl || "",
+      headerVideos: savedSettings.headerVideos || []
+    }))
+  }
 
-    if (!file.type?.startsWith('video/')) {
-      setErrorSafely('Please select a valid video file.')
+  const handleHeaderVideoFileSelect = async (e) => {
+    const files = Array.from(e.target?.files || [])
+    if (files.length === 0) return
+
+    if (files.some((file) => !file.type?.startsWith('video/'))) {
+      setErrorSafely('Please select only valid video files.')
       e.target.value = ''
       return
     }
@@ -1350,37 +1360,37 @@ export default function LandingPageManagement() {
       setError(null)
       setSuccess(null)
 
-      const formData = new FormData()
-      formData.append('video', file)
-
-      const response = await api.post('/food/hero-banners/landing/settings/header-video', formData, getAuthConfig())
-      if (response.data.success) {
-        const savedSettings = response.data.data?.settings || response.data.data || {}
-        setSettings((prev) => ({
-          ...prev,
-          headerVideoUrl: savedSettings.headerVideoUrl || ""
-        }))
-        setSuccess('Header video uploaded successfully!')
-        setTimeout(() => setSuccess(null), 3000)
+      // One request per file keeps each upload within the server's size limit.
+      for (const file of files) {
+        const formData = new FormData()
+        formData.append('video', file)
+        const response = await api.post('/food/hero-banners/landing/settings/header-video', formData, getAuthConfig())
+        if (response.data.success) applyHeaderVideos(response)
       }
+      setSuccess(files.length > 1 ? 'Header videos uploaded successfully!' : 'Header video uploaded successfully!')
+      setTimeout(() => setSuccess(null), 3000)
     } catch (err) {
-      setErrorSafely(err.response?.data?.message || 'Failed to upload header video.')
+      setErrorSafely(
+        err.response?.status === 413
+          ? 'This video is too large for the server. Please upload a smaller file.'
+          : err.response?.data?.message || 'Failed to upload header video.'
+      )
     } finally {
       if (e.target) e.target.value = ''
       setHeaderVideoUploading(false)
     }
   }
 
-  const handleRemoveHeaderVideo = async () => {
-    if (!window.confirm('Remove the current homepage header video?')) return
+  const handleRemoveHeaderVideo = async (index) => {
+    if (!window.confirm('Remove this homepage header video?')) return
 
     try {
       setHeaderVideoRemoving(true)
       setError(null)
       setSuccess(null)
-      const response = await api.delete('/food/hero-banners/landing/settings/header-video', getAuthConfig())
+      const response = await api.delete(`/food/hero-banners/landing/settings/header-video/${index}`, getAuthConfig())
       if (response.data.success) {
-        setSettings((prev) => ({ ...prev, headerVideoUrl: "" }))
+        applyHeaderVideos(response)
         setSuccess('Header video removed successfully!')
         setTimeout(() => setSuccess(null), 3000)
       }
@@ -2140,13 +2150,14 @@ export default function LandingPageManagement() {
                 <div>
                   <h2 className="text-lg font-bold text-slate-900">Homepage Video</h2>
                   <p className="text-sm text-slate-500 mt-1">
-                    Upload the video shown in the food homepage header.
+                    Upload one or more videos shown in the food homepage header.
                   </p>
                 </div>
                 <input
                   ref={headerVideoInputRef}
                   type="file"
                   accept="video/*"
+                  multiple
                   className="hidden"
                   onChange={handleHeaderVideoFileSelect}
                 />
@@ -2157,7 +2168,7 @@ export default function LandingPageManagement() {
                   className="bg-blue-500 hover:bg-blue-600 text-white"
                 >
                   {headerVideoUploading ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <Upload className="w-4 h-4 mr-2" />}
-                  Upload Video
+                  Upload Videos
                 </Button>
               </div>
 
@@ -2165,37 +2176,30 @@ export default function LandingPageManagement() {
                 <div className="flex items-center justify-center py-10">
                   <Loader2 className="w-6 h-6 text-blue-600 animate-spin" />
                 </div>
-              ) : settings.headerVideoUrl ? (
-                <div className="space-y-4">
-                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                    <video
-                      src={settings.headerVideoUrl}
-                      controls
-                      muted
-                      playsInline
-                      className="w-full max-w-md rounded-lg border border-slate-200 bg-black"
-                    />
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => headerVideoInputRef.current?.click()}
-                      disabled={headerVideoUploading}
-                    >
-                      Replace Video
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={handleRemoveHeaderVideo}
-                      disabled={headerVideoRemoving}
-                      className="text-red-600 border-red-200 hover:bg-red-50"
-                    >
-                      {headerVideoRemoving ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <Trash2 className="w-4 h-4 mr-2" />}
-                      Remove Video
-                    </Button>
-                  </div>
+              ) : settings.headerVideos?.length || settings.headerVideoUrl ? (
+                <div className="grid gap-4 md:grid-cols-2">
+                  {(settings.headerVideos?.length ? settings.headerVideos : [{ url: settings.headerVideoUrl }]).map((video, index) => (
+                    <div key={video.url} className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+                      <video
+                        src={video.url}
+                        controls
+                        muted
+                        playsInline
+                        preload="metadata"
+                        className="w-full rounded-lg border border-slate-200 bg-black"
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => handleRemoveHeaderVideo(index)}
+                        disabled={headerVideoRemoving}
+                        className="text-red-600 border-red-200 hover:bg-red-50"
+                      >
+                        {headerVideoRemoving ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <Trash2 className="w-4 h-4 mr-2" />}
+                        Remove Video
+                      </Button>
+                    </div>
+                  ))}
                 </div>
               ) : (
                 <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-8 text-center">

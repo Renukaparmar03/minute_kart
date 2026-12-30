@@ -108,7 +108,9 @@ export default function OrderDetails() {
           const couponDiscount = firstNumber(pricing.couponDiscount, order.couponDiscount) ?? 0
           const referralDiscount = firstNumber(pricing.referralDiscount, order.referralDiscount) ?? 0
 
-          const total =
+          // The delivery tip belongs to the rider, not the restaurant bill.
+          const deliveryTip = Number(pricing.deliveryTip || 0)
+          const grossTotal =
             firstNumber(
               pricing.total,
               order.payment?.amountDue,
@@ -123,9 +125,11 @@ export default function OrderDetails() {
                 packagingFee +
                 deliveryFee +
                 platformFee -
-                discount
+                discount + deliveryTip
             )
-          const paidAmount = firstNumber(order.payment?.amountDue, order.payment?.amount, total) ?? total
+          const total = Math.max(0, grossTotal - deliveryTip)
+          const grossPaid = firstNumber(order.payment?.amountDue, order.payment?.amount, grossTotal) ?? grossTotal
+          const paidAmount = Math.max(0, grossPaid - deliveryTip)
 
           const addressParts = [
             order.address?.street,

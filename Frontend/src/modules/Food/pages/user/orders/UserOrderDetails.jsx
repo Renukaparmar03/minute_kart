@@ -685,6 +685,13 @@ export default function UserOrderDetails() {
               </span>
             </div>
 
+            {Number(pricing.deliveryTip) > 0 && (
+              <div className="flex justify-between text-pink-600 dark:text-pink-400 font-medium">
+                <span>Delivery partner tip</span>
+                <span>₹{Number(pricing.deliveryTip).toFixed(2)}</span>
+              </div>
+            )}
+
             <div className="border-t border-gray-100 dark:border-neutral-700 my-2 pt-2 flex justify-between items-center">
               <span className="font-bold text-gray-800 dark:text-white">Paid</span>
               <span className="font-bold text-gray-800 dark:text-white">

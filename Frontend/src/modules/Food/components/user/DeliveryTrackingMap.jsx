@@ -93,6 +93,22 @@ const StoreAvatar = ({ src, fallback }) => {
   );
 };
 
+// Kept outside the component so the map is not reconfigured on every render.
+const MAP_OPTIONS = {
+  disableDefaultUI: false,
+  zoomControl: true,
+  mapTypeControl: false,
+  scaleControl: true,
+  streetViewControl: false,
+  rotateControl: false,
+  fullscreenControl: false,
+  gestureHandling: 'greedy',
+  styles: [
+    { featureType: 'poi', stylers: [{ visibility: 'off' }] },
+    { featureType: 'transit', stylers: [{ visibility: 'off' }] }
+  ]
+};
+
 const DeliveryTrackingMap = ({
   orderId,
   orderTrackingIds = [],
@@ -257,6 +273,8 @@ const DeliveryTrackingMap = ({
         const nextSmoothLocation = { lat, lng, heading };
         latestDisplayLocationRef.current = nextSmoothLocation;
         setSmoothLocation(nextSmoothLocation);
+        // Rider has arrived at the latest point: stop re-rendering until the next update.
+        if (progress >= 1) interpStateRef.current = {};
       }
       frame = requestAnimationFrame(update);
     };
@@ -333,7 +351,8 @@ const DeliveryTrackingMap = ({
     });
     
     debugLog(`[Camera] Focusing on ${isOrderPickedUp ? 'Delivery' : 'Pickup'} leg`);
-  }, [map, riderLocation, restaurantCoords, customerCoords, isOrderPickedUp, isAccepted, isLoaded]);
+    // Depend on the numbers, not the objects: each order refresh creates new objects.
+  }, [map, riderLocation, restaurantCoords?.lat, restaurantCoords?.lng, customerCoords?.lat, customerCoords?.lng, isOrderPickedUp, isAccepted, isLoaded]);
 
   // 3. Directions Management
   const directionsCallback = useCallback((result, status) => {
@@ -378,6 +397,9 @@ const DeliveryTrackingMap = ({
     if (isOrderPickedUp) return customerCoords || { lat: 0, lng: 0 };
     return restaurantCoords || { lat: 0, lng: 0 };
   }, [isAccepted, isOrderPickedUp, restaurantCoords, customerCoords]);
+
+  // Set the center only once; afterwards the camera effect owns the view.
+  const [initialCenter] = useState(() => center);
 
   const zoom = useMemo(() => (isAccepted ? 15 : 12), [isAccepted]);
 
@@ -479,23 +501,10 @@ const DeliveryTrackingMap = ({
     <div className="relative w-full h-full overflow-hidden rounded-2xl shadow-inner border border-gray-100">
       <GoogleMap
         mapContainerStyle={{ width: '100%', height: '100%' }}
-        center={center}
+        center={initialCenter}
         zoom={zoom}
         onLoad={setMap}
-        options={{
-          disableDefaultUI: false,
-          zoomControl: true,
-          mapTypeControl: false,
-          scaleControl: true,
-          streetViewControl: false,
-          rotateControl: false,
-          fullscreenControl: false,
-          gestureHandling: 'greedy',
-          styles: [
-            { featureType: 'poi', stylers: [{ visibility: 'off' }] },
-            { featureType: 'transit', stylers: [{ visibility: 'off' }] }
-          ]
-        }}
+        options={MAP_OPTIONS}
       >
         {/* BEFORE ORDER ACCEPTANCE: AIR CURVED DASHED LINE */}
         {!isAccepted && airCurvedPath.length > 0 && (

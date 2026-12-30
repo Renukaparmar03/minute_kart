@@ -347,6 +347,11 @@ const PaymentModal = ({ order, otpString, onComplete, onClose }) => {
                 <p className="text-amber-950 text-4xl font-bold">
                   ₹{amountToCollect.toFixed(2)}
                 </p>
+                {Number(order.pricing?.deliveryTip) > 0 && (
+                  <p className="mt-1 text-xs font-bold text-pink-600">
+                    Includes ₹{Number(order.pricing.deliveryTip).toFixed(2)} customer tip for you
+                  </p>
+                )}
               </div>
               {isPaid && (
                 <div className="bg-[#86bf24] text-white px-4 py-2 rounded-full text-[10px] font-bold">

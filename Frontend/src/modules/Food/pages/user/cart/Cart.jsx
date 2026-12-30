@@ -205,7 +205,21 @@ export default function Cart() {
   const [appliedCoupon, setAppliedCoupon] = useState(null)
   const [couponCode, setCouponCode] = useState("")
   const [manualCouponCode, setManualCouponCode] = useState("")
-  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState("razorpay")
+  // Remembered so the choice survives leaving the cart (e.g. to change the delivery address).
+  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState(() => {
+    try {
+      return localStorage.getItem("foodPaymentMethod") || "razorpay"
+    } catch {
+      return "razorpay"
+    }
+  })
+  useEffect(() => {
+    try {
+      localStorage.setItem("foodPaymentMethod", selectedPaymentMethod)
+    } catch {
+      // storage unavailable: keep the choice in memory only
+    }
+  }, [selectedPaymentMethod])
   const [showPaymentSheet, setShowPaymentSheet] = useState(false)
   const [walletBalance, setWalletBalance] = useState(0)
   const [isLoadingWallet, setIsLoadingWallet] = useState(false)
@@ -1442,6 +1456,10 @@ export default function Cart() {
     }
   }
 
+  // Used by the coupon handlers below when re-pricing the cart.
+  const customCakeItem = cart.find(i => i.isCustomCake)
+  const isCustomCake = !!customCakeItem
+
   const handleApplyCoupon = async (coupon) => {
     if (coupon?.customerGroup === "new" && userOrderCount > 0) {
       toast.error("This coupon is only for first-time users")
@@ -1638,7 +1656,7 @@ export default function Cart() {
         tax: gstCharges,
         platformFee,
         discount,
-        total,
+        total: total - (selectedTip || 0), // server adds the tip
         couponCode: appliedCoupon?.code || null
       };
       
@@ -2117,6 +2135,13 @@ export default function Cart() {
       navigate("/food/user/orders")
     }
   }
+
+  // Show the "order placed" screen for 5 seconds, then open tracking automatically.
+  useEffect(() => {
+    if (!showOrderSuccess) return undefined
+    const timer = setTimeout(handleGoToOrders, 5000)
+    return () => clearTimeout(timer)
+  }, [showOrderSuccess, placedOrderId])
 
   if (isQuickCart) {
     return (

@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { API_BASE_URL, SOCKET_URL } from '@food/api/config';
 import { userAPI } from '@food/api';
 import { dispatchNotificationInboxRefresh } from '@food/hooks/useNotificationInbox';
+import { playOrderAcceptedSound } from '@food/utils/orderAcceptedSound';
 
 const debugLog = (...args) => {
   if (import.meta.env.DEV) {
@@ -68,6 +69,13 @@ export const useUserNotifications = () => {
       
       const title = data.title || `Order #${data.orderId || 'Update'}`;
       const message = data.message || `Your order status is now ${String(data.orderStatus || '').replace(/_/g, ' ')}`;
+
+      const orderKey = data.orderMongoId || data.orderId;
+      if (data.dispatchStatus === 'accepted') {
+        playOrderAcceptedSound(`${orderKey}:delivery`);
+      } else if (['confirmed', 'preparing'].includes(data.orderStatus)) {
+        playOrderAcceptedSound(`${orderKey}:restaurant`);
+      }
 
       // Optional: Show toast for important updates (Cancel, Ready, etc.)
       const isImportant = String(data.orderStatus).includes('cancel') || ['ready_for_pickup', 'ready', 'confirmed'].includes(data.orderStatus);

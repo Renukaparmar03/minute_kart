@@ -40,7 +40,7 @@ import { FoodDeliveryWithdrawal } from '../../delivery/models/foodDeliveryWithdr
 import { FoodDeliveryWallet } from '../../delivery/models/deliveryWallet.model.js';
 import { FoodDeliveryCashDeposit } from '../../delivery/models/foodDeliveryCashDeposit.model.js';
 import { initiateRazorpayRefund } from '../../orders/helpers/razorpay.helper.js';
-import { refundWalletBalance } from '../../user/services/userWallet.service.js';
+import { refundWalletBalance, refundWalletOrderPayment } from '../../user/services/userWallet.service.js';
 import * as foodTransactionService from '../../orders/services/foodTransaction.service.js';
 import { getDeliveryPartnerWalletEnhanced } from '../../delivery/services/deliveryFinance.service.js';
 import {
@@ -2496,6 +2496,7 @@ export async function updateRestaurantById(id, body = {}) {
     if (body.gstLegalName !== undefined) doc.gstLegalName = toStr(body.gstLegalName);
     if (body.gstAddress !== undefined) doc.gstAddress = toStr(body.gstAddress);
     if (body.fssaiNumber !== undefined) doc.fssaiNumber = toStr(body.fssaiNumber);
+    if (body.fssaiLegalName !== undefined) doc.fssaiLegalName = toStr(body.fssaiLegalName);
     if (body.fssaiExpiry !== undefined) doc.fssaiExpiry = body.fssaiExpiry ? new Date(body.fssaiExpiry) : undefined;
 
     // Bank Details
@@ -5237,7 +5238,12 @@ export async function processRefund(orderId, refundAmount, refundTo) {
             : requestedRefundMethod || 'gateway';
     const processedAt = new Date();
 
-    if (normalizedRefundMethod === 'wallet') {
+    if (isWalletPayment) {
+        const refunded = await refundWalletOrderPayment(order.userId, order._id, 'Order refund');
+        if (!refunded) {
+            throw new ValidationError('No wallet amount is left to refund for this order');
+        }
+    } else if (normalizedRefundMethod === 'wallet') {
         await refundWalletBalance(
             order.userId,
             normalizedAmount,
@@ -5248,7 +5254,9 @@ export async function processRefund(orderId, refundAmount, refundTo) {
                 source: 'admin_manual_refund'
             }
         );
+    }
 
+    if (normalizedRefundMethod === 'wallet') {
         order.payment.status = 'refunded';
         order.payment.refund = {
             status: 'processed',

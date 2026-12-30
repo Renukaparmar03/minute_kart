@@ -45,7 +45,7 @@ export const uploadAdminLandingHeaderVideoController = async (req, res, next) =>
 
 export const deleteAdminLandingHeaderVideoController = async (req, res, next) => {
     try {
-        const updated = await deleteLandingHeaderVideo();
+        const updated = await deleteLandingHeaderVideo(req.params.index);
         invalidateLandingSettingsCache();
         return sendResponse(res, 200, 'Landing header video removed successfully', { settings: updated });
     } catch (error) {

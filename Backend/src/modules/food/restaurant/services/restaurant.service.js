@@ -162,6 +162,7 @@ const toRestaurantProfile = (doc) => {
         gstAddress: doc.gstAddress || '',
         gstImage: (doc.gstImage || doc.gst_image) ? { url: (doc.gstImage || doc.gst_image) } : null,
         fssaiNumber: doc.fssaiNumber || doc.fssai || '',
+        fssaiLegalName: doc.fssaiLegalName || '',
         fssaiExpiry: doc.fssaiExpiry || doc.fssai_expiry || null,
         fssaiImage: (doc.fssaiImage || doc.fssai_image) ? { url: (doc.fssaiImage || doc.fssai_image) } : null,
         accountNumber: doc.accountNumber || '',
@@ -710,6 +711,7 @@ export const getCurrentRestaurantProfile = async (restaurantId) => {
                 'customOrdersEnabled',
                 'customOrdersRequestStatus',
                 'fssaiNumber',
+                'fssaiLegalName',
                 'fssaiExpiry',
                 'gstNumber',
                 'gstRegistered',
@@ -1154,6 +1156,9 @@ export const updateRestaurantProfile = async (restaurantId, body = {}) => {
         };
     }
 
+    if (body.fssaiLegalName !== undefined) {
+        update.fssaiLegalName = String(body.fssaiLegalName || '').trim();
+    }
     if (body.fssaiNumber !== undefined) {
         update.fssaiNumber = String(body.fssaiNumber || '').trim();
     }
@@ -1247,6 +1252,7 @@ export const updateRestaurantProfile = async (restaurantId, body = {}) => {
                     'gstAddress',
                     'gstImage',
                     'fssaiNumber',
+                    'fssaiLegalName',
                     'fssaiExpiry',
                     'fssaiImage',
                     'accountNumber',
@@ -1675,6 +1681,45 @@ export const listApprovedRestaurants = async (query = {}) => {
     return { restaurants, total, page, limit };
 };
 
+// Owner identity, KYC, bank and device data must never reach the public API.
+const PRIVATE_RESTAURANT_FIELDS = [
+    'ownerName', 'ownerEmail', 'ownerPhone', 'ownerPhoneDigits', 'ownerPhoneLast10',
+    'panNumber', 'pan', 'nameOnPan', 'panImage', 'pan_image',
+    'gstNumber', 'gst', 'gstRegistered', 'gstLegalName', 'gstAddress', 'gstImage', 'gst_image',
+    'fssaiImage', 'fssai_image',
+    'accountNumber', 'ifscCode', 'accountHolderName', 'accountType', 'upiId', 'upiQrImage',
+    'fcmTokens', 'fcmTokenMobile', 'reVerification', 'rejectionReason', 'onboarding'
+];
+
+const toPublicRestaurant = (doc) => {
+    const publicDoc = { ...doc };
+    PRIVATE_RESTAURANT_FIELDS.forEach((field) => delete publicDoc[field]);
+
+    // The number customers call: the business contact, else the registered phone.
+    publicDoc.primaryContactNumber = doc.primaryContactNumber || doc.ownerPhone || '';
+
+    // Keep only the non-sensitive onboarding parts the restaurant page reads.
+    if (doc.onboarding) {
+        const { step2, step4, step3 } = doc.onboarding;
+        publicDoc.onboarding = {
+            step2,
+            step4,
+            step3: {
+                fssai: {
+                    registrationNumber: step3?.fssai?.registrationNumber,
+                    expiryDate: step3?.fssai?.expiryDate
+                }
+            }
+        };
+    }
+
+    return {
+        ...publicDoc,
+        rating: normalizeRatingValue(doc.rating),
+        totalRatings: normalizeTotalRatingsValue(doc.totalRatings)
+    };
+};
+
 export const getApprovedRestaurantByIdOrSlug = async (idOrSlug) => {
     const value = String(idOrSlug || '').trim();
     if (!value) return null;
@@ -1683,11 +1728,7 @@ export const getApprovedRestaurantByIdOrSlug = async (idOrSlug) => {
     if (/^[0-9a-fA-F]{24}$/.test(value)) {
         const doc = await FoodRestaurant.findOne({ _id: value, status: 'approved' }).lean();
         if (!doc) return null;
-        return {
-            ...doc,
-            rating: normalizeRatingValue(doc.rating),
-            totalRatings: normalizeTotalRatingsValue(doc.totalRatings)
-        };
+        return toPublicRestaurant(doc);
     }
 
     // Slug path: use normalized field for index-friendly exact match.
@@ -1699,11 +1740,7 @@ export const getApprovedRestaurantByIdOrSlug = async (idOrSlug) => {
         restaurantNameNormalized
     }).lean();
     if (!doc) return null;
-    return {
-        ...doc,
-        rating: normalizeRatingValue(doc.rating),
-        totalRatings: normalizeTotalRatingsValue(doc.totalRatings)
-    };
+    return toPublicRestaurant(doc);
 };
 
 export const listPublicOffers = async () => {

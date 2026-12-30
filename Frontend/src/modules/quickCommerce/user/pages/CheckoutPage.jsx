@@ -1730,6 +1730,7 @@ const CheckoutPage = () => {
         discountTotal: discountAmount,
         taxTotal: gstAmount,
         platformFee: platformFee,
+        deliveryTip: selectedTip || 0,
         timeSlot: selectedTimeSlot,
       };
 
