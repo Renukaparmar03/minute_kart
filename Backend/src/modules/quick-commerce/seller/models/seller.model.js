@@ -22,6 +22,13 @@ const sellerLocationSchema = new mongoose.Schema(
     longitude: { type: Number },
     formattedAddress: { type: String, trim: true },
     address: { type: String, trim: true },
+    addressLine1: { type: String, trim: true },
+    addressLine2: { type: String, trim: true },
+    landmark: { type: String, trim: true },
+    area: { type: String, trim: true },
+    city: { type: String, trim: true },
+    state: { type: String, trim: true },
+    pincode: { type: String, trim: true },
   },
   { _id: false },
 );

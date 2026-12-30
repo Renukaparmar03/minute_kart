@@ -36,6 +36,7 @@ import {
 
 import { listManagers } from "../../../common/controllers/manager.controller.js";
 
+import { listSellerSupportVideos } from "../../../common/controllers/supportVideo.controller.js";
 const router = express.Router();
 const sellerOnly = [authMiddleware, requireRoles("SELLER")];
 const productUpload = upload.fields([
@@ -52,6 +53,7 @@ router.post("/auth/request-otp", requestSellerOtpController);
 router.post("/auth/verify-otp", verifySellerOtpController);
 
 router.get("/managers", ...sellerOnly, listManagers);
+router.get("/support-videos", ...sellerOnly, listSellerSupportVideos);
 router.get("/categories/tree", ...sellerOnly, getSellerCategoryTreeController);
 
 router.get("/products", ...sellerOnly, getSellerProductsController);

@@ -38,6 +38,7 @@ import { fetchPolyline } from '../utils/googleMaps.js';
 import { getFirebaseDB } from '../../../../config/firebase.js';
 import { deductWalletBalance, refundWalletOrderPayment } from "../../user/services/userWallet.service.js";
 import { priceOrderItems } from "./order-item-pricing.service.js";
+import { reserveQuickStock, releaseQuickStock } from "../../../quick-commerce/services/quickStock.service.js";
 import { checkDeliveryZone } from "./delivery-zone.service.js";
 import * as foodTransactionService from './foodTransaction.service.js';
 import { isStatusAdvance } from './order.helpers.js';
@@ -2274,17 +2275,43 @@ export async function createOrder(userId, dto) {
     }
   }
 
+  // Take quick-commerce stock now (atomically) so the same units can't be sold twice.
+  const quickOrderItems = order.items.filter((item) => item.type === "quick");
+  const stockReservation = await reserveQuickStock(
+    quickOrderItems.map((item) => ({
+      productId: String(item.itemId).split("::")[0],
+      stockVariantId: item.get("variantId") || "",
+      variantSku: item.get("variantSku") || "",
+      name: item.name,
+      quantity: item.quantity,
+    })),
+  );
+  if (!stockReservation.ok) {
+    throw new ValidationError(
+      `${stockReservation.failed?.name || "An item"} is out of stock or doesn't have enough quantity left. Please update your cart.`,
+    );
+  }
+  quickOrderItems.forEach((item, index) => {
+    item.set("stockVariantId", stockReservation.reserved[index].stockVariantId);
+  });
+
   // Take the money before the order exists; give it back if saving fails.
   const chargeWallet = isWallet && normalizedPricing.total > 0;
   if (chargeWallet) {
-    await deductWalletBalance(userId, normalizedPricing.total, `Payment for order #${orderId}`, {
-      orderId: String(order._id),
-      orderReadableId: orderId,
-    });
+    try {
+      await deductWalletBalance(userId, normalizedPricing.total, `Payment for order #${orderId}`, {
+        orderId: String(order._id),
+        orderReadableId: orderId,
+      });
+    } catch (err) {
+      await releaseQuickStock(stockReservation.reserved);
+      throw err;
+    }
   }
   try {
     await order.save();
   } catch (err) {
+    await releaseQuickStock(stockReservation.reserved);
     if (chargeWallet) {
       await refundWalletOrderPayment(order.userId, order._id, `Order #${orderId} could not be placed`);
     }

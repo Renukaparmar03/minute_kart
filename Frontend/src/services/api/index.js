@@ -280,6 +280,12 @@ export const adminAPI = {
     apiClient.put(`/food/admin/managers/${String(id)}`, body, { contextModule: "admin" }),
   deleteManager: (id) =>
     apiClient.delete(`/food/admin/managers/${String(id)}`, { contextModule: "admin" }),
+  getSupportVideos: (audience) =>
+    apiClient.get("/food/admin/support-videos", { contextModule: "admin", params: { audience } }),
+  uploadSupportVideo: (formData) =>
+    apiClient.post("/food/admin/support-videos", formData, { contextModule: "admin", timeout: 0 }),
+  deleteSupportVideo: (id) =>
+    apiClient.delete(`/food/admin/support-videos/${String(id)}`, { contextModule: "admin" }),
   getSubAdmins: () =>
     apiClient.get("/food/admin/sub-admins", { contextModule: "admin" }),
   createSubAdmin: (body) =>
@@ -1007,6 +1013,8 @@ export const getPublicSettings = () => apiClient.get("/common/settings/public");
 
 /** Restaurant API - OTP login via new backend; no email/password. */
 export const restaurantAPI = {
+  getSupportVideos: () =>
+    apiClient.get("/food/restaurant/support-videos", { contextModule: "restaurant" }),
   getManagers: () =>
     apiClient.get("/food/restaurant/managers", { contextModule: "restaurant" }),
   sendOTP: (phone, _purpose = "login") => {
@@ -1102,9 +1110,15 @@ export const restaurantAPI = {
     if (!file) return Promise.reject(new Error("File is required"));
     const formData = new FormData();
     formData.append("file", file);
-    return apiClient.post("/food/restaurant/profile/profile-image", formData, {
-      contextModule: "restaurant",
-    });
+    return apiClient
+      .post("/food/restaurant/profile/profile-image", formData, {
+        contextModule: "restaurant",
+      })
+      .then((res) => {
+        restaurantCurrentCached = null;
+        restaurantCurrentCacheTime = 0;
+        return res;
+      });
   },
   /** Upload a menu/cover image (multipart). Does not auto-attach; use updateProfile(menuImages) after. */
   uploadMenuImage: (file) => {

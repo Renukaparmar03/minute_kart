@@ -10,7 +10,6 @@ import {
   CreditCard,
   FileBadge2,
   Loader2,
-  MapPin,
   ShieldCheck,
   Store,
   Upload,
@@ -18,15 +17,17 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { sellerApi } from "../services/sellerApi";
-import MapPicker from "@shared/components/MapPicker";
+import StoreLocationFields from "../components/StoreLocationFields";
 
 const businessTypes = [
   "Grocery",
   "Bakery",
-  "Pharmacy",
-  "Electronics",
-  "Fashion",
+  "Fruit",
+  "Vegetable",
+  "Personal Care",
   "General Store",
+  "Electronics",
+  "Stationery",
 ];
 
 const initialState = {
@@ -37,6 +38,13 @@ const initialState = {
   zoneId: "",
   zoneSource: "",
   address: "",
+  addressLine1: "",
+  addressLine2: "",
+  landmark: "",
+  area: "",
+  city: "",
+  state: "",
+  pincode: "",
   lat: "",
   lng: "",
   radius: 5,
@@ -92,6 +100,40 @@ const normalizeTimeValue = (value) => {
   const match = raw.match(/^(\d{1,2}):(\d{2})/);
   if (!match) return "";
   return `${match[1].padStart(2, "0")}:${match[2]}`;
+};
+
+// Flattens the saved seller location into the form's address fields.
+const getLocationFields = (seller = {}) => {
+  const location = seller.location || {};
+  const address = seller.address || location.formattedAddress || location.address || "";
+  return {
+    address,
+    addressLine1: location.addressLine1 || address,
+    addressLine2: location.addressLine2 || "",
+    landmark: location.landmark || "",
+    area: location.area || "",
+    city: location.city || "",
+    state: location.state || "",
+    pincode: location.pincode || "",
+    lat: location.latitude || "",
+    lng: location.longitude || "",
+    radius: seller.serviceRadius ?? 5,
+    zoneId: seller.shopInfo?.zoneId || "",
+    zoneSource: seller.shopInfo?.zoneSource || "",
+  };
+};
+
+// One full address line for riders and admin. Line 1 usually already holds
+// Google's area/city/pincode, so those are only added when missing.
+const buildFullAddress = (form) => {
+  const line1 = form.addressLine1.trim();
+  const missing = [form.area, form.city, form.state, form.pincode].filter(
+    (part) => part && !line1.toLowerCase().includes(part.trim().toLowerCase()),
+  );
+  return [form.addressLine2, line1, form.landmark, ...missing]
+    .map((part) => String(part || "").trim())
+    .filter(Boolean)
+    .join(", ");
 };
 
 const getSellerPhone = (seller = {}) => seller.phone || "";
@@ -169,7 +211,6 @@ export default function SellerOnboarding() {
   const [form, setForm] = useState(initialState);
   const [qrFile, setQrFile] = useState(null);
   const [licenseFile, setLicenseFile] = useState(null);
-  const [isMapOpen, setIsMapOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [zones, setZones] = useState([]);
   const [zonesLoading, setZonesLoading] = useState(true);
@@ -187,6 +228,7 @@ export default function SellerOnboarding() {
       setForm((prev) => ({
         ...initialState,
         ...user,
+        ...getLocationFields(user),
         name: displayName,
         shopName: displayShopName,
         email: displayEmail,
@@ -218,6 +260,7 @@ export default function SellerOnboarding() {
         setForm((prev) => ({
           ...initialState,
           ...data,
+          ...getLocationFields(data),
           name: displayName,
           shopName: displayShopName,
           email: displayEmail,
@@ -308,16 +351,10 @@ export default function SellerOnboarding() {
       form.accountNumber,
       form.ifscCode,
       form.upiId,
-      form.shopLicenseNumber,
     ];
     const done = fields.filter(Boolean).length;
-    return `${done}/9 core fields filled`;
+    return `${done}/8 core fields filled`;
   }, [form]);
-
-  const initialLocation = useMemo(
-    () => (form.lat && form.lng ? { lat: Number(form.lat), lng: Number(form.lng) } : null),
-    [form.lat, form.lng],
-  );
 
   const updateField = (field, value) => {
     setForm((prev) => ({ ...prev, [field]: value }));
@@ -395,21 +432,36 @@ export default function SellerOnboarding() {
     form.openingHours ||
     "Not set";
 
-  const handleLocationSelect = (location) => {
-    setForm((prev) => ({
-      ...prev,
-      lat: Number.isFinite(location?.lat) ? Number(location.lat.toFixed(6)) : prev.lat,
-      lng: Number.isFinite(location?.lng) ? Number(location.lng.toFixed(6)) : prev.lng,
-      radius: location?.radius !== undefined ? location.radius : prev.radius,
-      address: location?.address || prev.address,
-    }));
-  };
-
   const handleSubmit = async (e) => {
     e.preventDefault();
 
-    if (!form.name || !form.shopName || !form.email || !form.address) {
-      toast.error("Fill seller name, shop name, email, and address first");
+    if (!form.name || !form.shopName || !form.email) {
+      toast.error("Fill seller name, shop name, and email first");
+      return;
+    }
+
+    if (!form.lat || !form.lng) {
+      toast.error("Search and select your store location, or use your current location");
+      return;
+    }
+
+    if (isLocationOutsideZones) {
+      toast.error("Selected address is outside our service zones");
+      return;
+    }
+
+    if (!form.zoneId) {
+      toast.error("Service zone is required");
+      return;
+    }
+
+    if (!form.addressLine1.trim() || !form.area.trim() || !form.city.trim()) {
+      toast.error("Shop/street address, area and city are required");
+      return;
+    }
+
+    if (!/^\d{6}$/.test(form.pincode.trim())) {
+      toast.error("Pincode must contain exactly 6 digits");
       return;
     }
 
@@ -429,11 +481,7 @@ export default function SellerOnboarding() {
     }
 
     if (form.gstRegistered) {
-      if (!form.gstNumber || !form.gstLegalName) {
-        toast.error("GST number and GST legal name are required when GST registered is checked");
-        return;
-      }
-      if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(form.gstNumber)) {
+      if (form.gstNumber && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(form.gstNumber)) {
         toast.error("Invalid GST format. Must be 15 characters (e.g. 22ABCDE1234F1Z5)");
         return;
       }
@@ -495,6 +543,7 @@ export default function SellerOnboarding() {
       const payload = new FormData();
       const nextForm = {
         ...form,
+        address: buildFullAddress(form),
         zoneName: selectedZone?.label || "",
         fssaiExpiry: convertDDMMYYToYYYYMMDD(form.fssaiExpiry),
         shopLicenseExpiry: convertDDMMYYToYYYYMMDD(form.shopLicenseExpiry),
@@ -738,84 +787,14 @@ export default function SellerOnboarding() {
                     </button>
                   </div>
                 </div>
-                <div className="rounded-[24px] border border-slate-200 bg-slate-50/70 p-4 md:col-span-2">
-                  <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-                    <div className="space-y-1">
-                      <p className="text-sm font-black text-slate-900">Store location</p>
-                      <p className="text-xs font-medium text-slate-500">Pin your storefront on the map so deliveries route correctly.</p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setIsMapOpen(true)}
-                      className="inline-flex items-center justify-center gap-2 rounded-2xl bg-slate-900 px-4 py-3 text-[11px] font-black uppercase tracking-[0.18em] text-white transition hover:bg-black"
-                    >
-                      <MapPin className="h-4 w-4" />
-                      {form.lat && form.lng ? "Change Pin" : "Pick On Map"}
-                    </button>
-                  </div>
-                  <div className="grid gap-4 md:grid-cols-[1.4fr_0.8fr]">
-                    <div className="rounded-2xl border border-slate-200 bg-white p-4">
-                      <p className="text-[11px] font-black uppercase tracking-[0.18em] text-slate-400">Selected address</p>
-                      <p className="mt-2 text-sm font-semibold leading-6 text-slate-700">
-                        {form.address || "Choose your store location on the map to auto-fill the address."}
-                      </p>
-                    </div>
-                    <div className="rounded-2xl border border-slate-200 bg-white p-4">
-                      <p className="text-[11px] font-black uppercase tracking-[0.18em] text-slate-400">Coverage</p>
-                      <p className="mt-2 text-2xl font-black text-slate-900">{(form.radius !== null && form.radius !== undefined) ? form.radius : 5} km</p>
-                      <p className="mt-1 text-xs font-medium text-slate-500">Adjust this inside the map picker.</p>
-                    </div>
-                  </div>
-                  <div className="mt-4 grid gap-3 md:grid-cols-2">
-                    <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3">
-                      <p className="text-[11px] font-black uppercase tracking-[0.18em] text-slate-400">Latitude</p>
-                      <p className="mt-1 font-semibold text-slate-700">{(form.lat !== null && form.lat !== "") ? form.lat : "Not selected"}</p>
-                    </div>
-                    <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3">
-                      <p className="text-[11px] font-black uppercase tracking-[0.18em] text-slate-400">Longitude</p>
-                      <p className="mt-1 font-semibold text-slate-700">{(form.lng !== null && form.lng !== "") ? form.lng : "Not selected"}</p>
-                    </div>
-                  </div>
-                  {isLocationOutsideZones && (
-                    <div className="mt-4 rounded-2xl border border-red-200 bg-red-50 p-4">
-                      <p className="text-[11px] font-black uppercase tracking-[0.18em] text-red-600">Location Warning</p>
-                      <p className="mt-1 text-xs font-semibold text-red-700">
-                        Selected storefront location does not lie inside any active service zones. Please pick a location inside your desired service zone.
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex flex-col gap-1 md:col-span-2">
-                  <label className="text-xs font-bold text-slate-500">Service zone <span className="text-red-500">*</span></label>
-                  <select
-                    required
-                    className="w-full rounded-2xl border border-slate-200 px-4 py-3 font-semibold outline-none focus:border-slate-900"
-                    value={`${form.zoneSource}:${form.zoneId}`}
-                    onChange={(e) => {
-                      const [zoneSource, zoneId] = e.target.value.split(":");
-                      setForm((prev) => ({
-                        ...prev,
-                        zoneSource: zoneSource || "",
-                        zoneId: zoneId || "",
-                      }));
-                    }}
-                    disabled={zonesLoading}
-                  >
-                    <option value=":">
-                      {zonesLoading ? "Loading zones..." : "Select a service zone"}
-                    </option>
-                    {zones.map((zone) => {
-                      const zoneId = String(zone?._id || zone?.id || "");
-                      const zoneSource = String(zone?.source || "");
-                      return (
-                        <option key={`${zoneSource}-${zoneId}`} value={`${zoneSource}:${zoneId}`}>
-                          {zone.label}
-                        </option>
-                      );
-                    })}
-                  </select>
-                </div>
+                <StoreLocationFields
+                  form={form}
+                  setForm={setForm}
+                  zones={zones}
+                  zonesLoading={zonesLoading}
+                  findMatchingZone={findMatchingZone}
+                  isOutsideZones={isLocationOutsideZones}
+                />
                 {selectedZone && (
                   <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 md:col-span-2 animate-in fade-in duration-300">
                     <p className="text-[11px] font-black uppercase tracking-[0.18em] text-emerald-600">Selected zone</p>
@@ -922,9 +901,8 @@ export default function SellerOnboarding() {
               </h2>
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="flex flex-col gap-1">
-                  <label className="text-xs font-bold text-slate-500">PAN number <span className="text-red-500">*</span></label>
+                  <label className="text-xs font-bold text-slate-500">PAN number <span className="font-medium text-slate-400">(optional)</span></label>
                   <input
-                    required
                     className={`w-full rounded-2xl border px-4 py-3 font-semibold uppercase outline-none focus:border-slate-900 ${form.panNumber && !/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(form.panNumber) ? "border-red-400 bg-red-50" : "border-slate-200"}`}
                     placeholder="PAN number (e.g. ABCDE1234F)"
                     value={form.panNumber}
@@ -951,9 +929,8 @@ export default function SellerOnboarding() {
                   GST registered
                 </label>
                 <div className="flex flex-col gap-1">
-                  <label className="text-xs font-bold text-slate-500">GST number {form.gstRegistered && <span className="text-red-500">*</span>}</label>
+                  <label className="text-xs font-bold text-slate-500">GST number <span className="font-medium text-slate-400">(optional)</span></label>
                   <input
-                    required={form.gstRegistered}
                     className={`w-full rounded-2xl border px-4 py-3 font-semibold uppercase outline-none focus:border-slate-900 ${form.gstRegistered && form.gstNumber && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(form.gstNumber) ? "border-red-400 bg-red-50" : "border-slate-200"}`}
                     placeholder="GST number (e.g. 22ABCDE1234F1Z5)"
                     value={form.gstNumber}
@@ -965,13 +942,12 @@ export default function SellerOnboarding() {
                   )}
                 </div>
                 <div className="flex flex-col gap-1">
-                  <label className="text-xs font-bold text-slate-500">GST legal name {form.gstRegistered && <span className="text-red-500">*</span>}</label>
-                  <input required={form.gstRegistered} className="w-full rounded-2xl border border-slate-200 px-4 py-3 font-semibold outline-none focus:border-slate-900" placeholder="GST legal name" value={form.gstLegalName} onChange={(e) => updateField("gstLegalName", e.target.value.replace(/[^a-zA-Z\s]/g, ""))} />
+                  <label className="text-xs font-bold text-slate-500">GST legal name <span className="font-medium text-slate-400">(optional)</span></label>
+                  <input className="w-full rounded-2xl border border-slate-200 px-4 py-3 font-semibold outline-none focus:border-slate-900" placeholder="GST legal name" value={form.gstLegalName} onChange={(e) => updateField("gstLegalName", e.target.value.replace(/[^a-zA-Z\s]/g, ""))} />
                 </div>
                 <div className="flex flex-col gap-1">
-                  <label className="text-xs font-bold text-slate-500">FSSAI number <span className="text-red-500">*</span></label>
+                  <label className="text-xs font-bold text-slate-500">FSSAI number <span className="font-medium text-slate-400">(optional)</span></label>
                   <input
-                    required
                     className={`w-full rounded-2xl border px-4 py-3 font-semibold outline-none focus:border-slate-900 ${form.fssaiNumber && !/^\d{14}$/.test(form.fssaiNumber) ? "border-red-400 bg-red-50" : "border-slate-200"}`}
                     placeholder="FSSAI number (14 digits)"
                     value={form.fssaiNumber}
@@ -983,10 +959,9 @@ export default function SellerOnboarding() {
                   )}
                 </div>
                 <div className="flex flex-col gap-1">
-                  <label className="text-xs font-bold text-slate-500">FSSAI expiry date <span className="text-red-500">*</span></label>
+                  <label className="text-xs font-bold text-slate-500">FSSAI expiry date <span className="font-medium text-slate-400">(optional)</span></label>
                   <div className="relative">
                     <input
-                      required
                       className={`w-full rounded-2xl border pl-4 pr-11 py-3 font-semibold outline-none focus:border-slate-900 ${form.fssaiExpiry && isPastDate(form.fssaiExpiry) ? "border-red-400 bg-red-50" : "border-slate-200"}`}
                       type="text"
                       placeholder="DD/MM/YY"
@@ -1013,9 +988,8 @@ export default function SellerOnboarding() {
                   )}
                 </div>
                 <div className="flex flex-col gap-1">
-                  <label className="text-xs font-bold text-slate-500">Shop license number <span className="text-red-500">*</span></label>
+                  <label className="text-xs font-bold text-slate-500">Shop license number <span className="font-medium text-slate-400">(optional)</span></label>
                   <input
-                    required
                     className={`w-full rounded-2xl border px-4 py-3 font-semibold outline-none focus:border-slate-900 ${form.shopLicenseNumber && !/^[A-Za-z0-9\/\-]{5,20}$/.test(form.shopLicenseNumber) ? "border-red-400 bg-red-50" : "border-slate-200"}`}
                     placeholder="Shop license number (e.g. MH/2023/12345)"
                     value={form.shopLicenseNumber}
@@ -1027,10 +1001,9 @@ export default function SellerOnboarding() {
                   )}
                 </div>
                 <div className="flex flex-col gap-1">
-                  <label className="text-xs font-bold text-slate-500">Shop license expiry date <span className="text-red-500">*</span></label>
+                  <label className="text-xs font-bold text-slate-500">Shop license expiry date <span className="font-medium text-slate-400">(optional)</span></label>
                   <div className="relative">
                     <input
-                      required
                       className={`w-full rounded-2xl border pl-4 pr-11 py-3 font-semibold outline-none focus:border-slate-900 ${form.shopLicenseExpiry && isPastDate(form.shopLicenseExpiry) ? "border-red-400 bg-red-50" : "border-slate-200"}`}
                       type="text"
                       placeholder="DD/MM/YY"
@@ -1057,7 +1030,7 @@ export default function SellerOnboarding() {
                   )}
                 </div>
                 <div className="flex flex-col gap-1 md:col-span-2">
-                  <label className="text-xs font-bold text-slate-500">Shop license image <span className="text-red-500">*</span></label>
+                  <label className="text-xs font-bold text-slate-500">Shop license image <span className="font-medium text-slate-400">(optional)</span></label>
                   <label className="flex cursor-pointer items-center justify-between rounded-2xl border border-dashed border-slate-300 bg-white px-4 py-3 text-sm font-bold text-slate-700">
                     <span className="truncate max-w-[150px] sm:max-w-xs" title={licenseFile?.name || "Upload shop license image"}>
                       {licenseFile?.name || "Upload shop license image"}
@@ -1090,18 +1063,6 @@ export default function SellerOnboarding() {
         </div>
       </div>
 
-      {isMapOpen && (
-        <MapPicker
-          isOpen={isMapOpen}
-          onClose={() => setIsMapOpen(false)}
-          onConfirm={handleLocationSelect}
-          initialLocation={initialLocation}
-          initialRadius={Number(form.radius) || 5}
-          maxRadius={100}
-          zoneCoordinates={selectedZone?.coordinates || []}
-          zoneLabel={selectedZone?.label || ""}
-        />
-      )}
     </div>
   );
 }

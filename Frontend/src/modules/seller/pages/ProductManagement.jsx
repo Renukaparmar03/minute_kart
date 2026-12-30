@@ -242,9 +242,21 @@ const ProductManagement = () => {
     [safeProducts],
   );
 
+  // One variant shares the product's stock; several variants add up to it.
+  const hasMultipleVariants = formData.variants.length > 1;
+  const formStock = hasMultipleVariants
+    ? String(formData.variants.reduce((sum, v) => sum + (Number(v.stock) || 0), 0))
+    : formData.stock;
+  const setSingleStock = (stock) =>
+    setFormData((prev) => ({
+      ...prev,
+      stock,
+      variants: prev.variants.map((v) => ({ ...v, stock })),
+    }));
+
   const handleSave = async () => {
     try {
-      if (!formData.name || !formData.price || !formData.stock || !formData.header || !formData.category || !formData.subcategory) {
+      if (!formData.name || !formData.price || formStock === "" || !formData.header || !formData.category || !formData.subcategory) {
         toast.error("Please fill all required fields, including categories");
         return;
       }
@@ -256,7 +268,7 @@ const ProductManagement = () => {
       data.append("description", formData.description);
       data.append("price", Number(formData.price));
       data.append("salePrice", Number(formData.salePrice) || 0);
-      data.append("stock", Number(formData.stock));
+      data.append("stock", Number(formStock));
       data.append("headerId", formData.header);
       data.append("categoryId", formData.category);
       data.append("subcategoryId", formData.subcategory);
@@ -339,7 +351,7 @@ const ProductManagement = () => {
         description: item.description || "",
         price: item.price || "",
         salePrice: item.salePrice || "",
-        stock: item.stock || "",
+        stock: String(item.stock ?? ""),
         lowStockAlert: item.lowStockAlert || 5,
         header: item.categoryId?._id || item.categoryId || item.headerId?._id || item.headerId || "",
         category: item.categoryId?._id || item.categoryId || "",
@@ -350,7 +362,7 @@ const ProductManagement = () => {
         brand: item.brand || "",
         mainImage: item.mainImage || null,
         galleryImages: item.galleryImages || [],
-        variants: (item.variants && item.variants.length > 0) ? item.variants.map(v => ({ ...v, id: v._id || Date.now() })) : [
+        variants: (item.variants && item.variants.length > 0) ? item.variants.map(v => ({ ...v, id: v._id || Date.now(), stock: item.variants.length === 1 ? String(item.stock ?? "") : v.stock })) : [
           {
             id: Date.now(),
             name: "Default",
@@ -1198,13 +1210,11 @@ const ProductManagement = () => {
                           </label>
                           <input
                             type="number"
-                            value={formData.stock}
-                            onChange={(e) =>
-                              setFormData({
-                                ...formData,
-                                stock: e.target.value,
-                              })
-                            }
+                            min="0"
+                            value={formStock}
+                            readOnly={hasMultipleVariants}
+                            title={hasMultipleVariants ? "Total of all variants. Change it in the Variants tab." : undefined}
+                            onChange={(e) => setSingleStock(e.target.value)}
                             className="w-full px-4 py-2.5 bg-slate-100 border-none rounded-xl text-sm font-bold outline-none ring-primary/5 focus:ring-2"
                           />
                         </div>
@@ -1345,6 +1355,10 @@ const ProductManagement = () => {
                             <div className="space-y-1">
                               <label className="text-[8px] font-bold text-slate-600 uppercase tracking-widest ml-1">Stock</label>
                               <input type="number" value={v.stock} onChange={e => {
+                                if (!hasMultipleVariants) {
+                                  setSingleStock(e.target.value);
+                                  return;
+                                }
                                 const news = [...formData.variants];
                                 news[i].stock = e.target.value;
                                 setFormData({ ...formData, variants: news });
@@ -1359,7 +1373,10 @@ const ProductManagement = () => {
                                   setFormData({ ...formData, variants: news });
                                 }} placeholder="SKU" className="w-full bg-white px-3 py-2 rounded-xl text-[10px] ring-1 ring-slate-100 outline-none" />
                               </div>
-                              <button type="button" onClick={() => setFormData({ ...formData, variants: formData.variants.filter((_, idx) => idx !== i) })} className="text-rose-500 p-2 hover:bg-rose-50 rounded-lg shrink-0 mb-0.5">
+                              <button type="button" onClick={() => {
+                                const variants = formData.variants.filter((_, idx) => idx !== i);
+                                setFormData({ ...formData, variants, stock: variants.length === 1 ? variants[0].stock : formData.stock });
+                              }} className="text-rose-500 p-2 hover:bg-rose-50 rounded-lg shrink-0 mb-0.5">
                                 <HiOutlineTrash className="h-4 w-4" />
                               </button>
                             </div>

@@ -64,3 +64,9 @@ export const uploadBufferDetailed = async (
         resourceType
     };
 };
+
+/** Removes a file previously saved under the upload directory. A missing file is not an error. */
+export const deleteLocalUpload = async (url) => {
+    if (!url || !url.startsWith('/uploads/')) return;
+    await fs.promises.rm(path.join(getUploadDir(), path.basename(url)), { force: true });
+};

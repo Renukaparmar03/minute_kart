@@ -414,12 +414,13 @@ export const placeOrder = async (req, res) => {
       orderId: orderNumber,
       sessionId: idQuery.sessionId || '',
       userId: idQuery.userId || null,
-      items: items.map((item) => {
+      items: items.map((item, index) => {
         const seller = sellers.find((s) => String(s._id) === String(item.sellerId));
         const brandedName = seller?.fcId ? `Minutekart Partner • ${seller.fcId}` : 'Minutekart Partner';
         return {
           itemId: String(item.productId),
           variantSku: item.variantSku || '',
+          stockVariantId: stockReservation.reserved[index]?.stockVariantId || '',
           name: item.name,
           image: item.image,
           price: item.price,

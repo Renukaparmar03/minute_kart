@@ -114,12 +114,6 @@ export default function NewOrderNotification({ order, onClose, onViewOrder }) {
                   <p className="text-sm text-orange-900 font-medium">{order.restaurantNote}</p>
                 </div>
               )}
-              {order.note && (
-                <div className="p-3 bg-blue-50 rounded-lg border border-blue-200">
-                  <p className="text-xs text-blue-800 font-bold mb-1">Delivery Instruction (for Rider):</p>
-                  <p className="text-sm text-blue-900 font-medium">{order.note}</p>
-                </div>
-              )}
             </div>
 
             {/* Action Buttons */}

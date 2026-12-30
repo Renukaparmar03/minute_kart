@@ -6,6 +6,8 @@ import { restaurantAPI } from "@food/api"
 import BottomNavOrders from "@food/components/restaurant/BottomNavOrders"
 import { toast } from "sonner"
 
+import SupportVideos from "@/modules/common/components/SupportVideos"
+
 const CATEGORY_OPTIONS = [
   { value: "orders", label: "Orders" },
   { value: "payments", label: "Payments" },
@@ -125,6 +127,11 @@ export default function RestaurantSupport() {
       </div>
 
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4 pb-28">
+        <div>
+          <h2 className="text-sm font-bold text-slate-900 mb-2">Help videos</h2>
+          <SupportVideos fetchVideos={restaurantAPI.getSupportVideos} />
+        </div>
+
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           <div className="rounded-xl border border-slate-200 bg-white p-3">
             <p className="text-xs text-slate-500">Total</p>

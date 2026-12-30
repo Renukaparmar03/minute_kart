@@ -1228,76 +1228,22 @@ export default function RestaurantOnboarding() {
   const validateStep3 = () => {
     const errors = []
 
-    if (!step3.panNumber?.trim()) {
-      errors.push("PAN number is required")
-    } else if (!PAN_NUMBER_REGEX.test(step3.panNumber.trim().toUpperCase())) {
+    // PAN, GST and FSSAI details are optional; only the format of what is entered is checked.
+    if (step3.panNumber?.trim() && !PAN_NUMBER_REGEX.test(step3.panNumber.trim().toUpperCase())) {
       errors.push("PAN number must be valid (e.g., ABCDE1234F)")
     }
-    if (!step3.nameOnPan?.trim()) {
-      errors.push("Name on PAN is required")
-    }
-    // Validate PAN image - must be a File or existing URL
-    if (!step3.panImage) {
-      errors.push("PAN image is required")
-    } else {
-      const isValidPanImage =
-        isUploadableFile(step3.panImage) ||
-        (step3.panImage?.url && typeof step3.panImage.url === 'string') ||
-        (typeof step3.panImage === 'string' && step3.panImage.startsWith('http'))
-      if (!isValidPanImage) {
-        errors.push("Please upload a valid PAN image")
-      }
-    }
-
-    if (!step3.fssaiNumber?.trim()) {
-      errors.push("FSSAI number is required")
-    } else if (!FSSAI_NUMBER_REGEX.test(step3.fssaiNumber.trim())) {
+    if (step3.fssaiNumber?.trim() && !FSSAI_NUMBER_REGEX.test(step3.fssaiNumber.trim())) {
       errors.push("FSSAI number must contain exactly 14 digits")
     }
-    if (!step3.fssaiExpiry?.trim()) {
-      errors.push("FSSAI expiry date is required")
-    } else if (step3.fssaiExpiry < getTodayLocalYMD()) {
+    if (step3.fssaiExpiry?.trim() && step3.fssaiExpiry < getTodayLocalYMD()) {
       errors.push("FSSAI expiry date cannot be in the past")
     }
-    // Validate FSSAI image - must be a File or existing URL
-    if (!step3.fssaiImage) {
-      errors.push("FSSAI image is required")
-    } else {
-      const isValidFssaiImage =
-        isUploadableFile(step3.fssaiImage) ||
-        (step3.fssaiImage?.url && typeof step3.fssaiImage.url === 'string') ||
-        (typeof step3.fssaiImage === 'string' && step3.fssaiImage.startsWith('http'))
-      if (!isValidFssaiImage) {
-        errors.push("Please upload a valid FSSAI image")
-      }
-    }
-
-    // Validate GST details if GST registered
     if (step3.gstRegistered) {
-      if (!step3.gstNumber?.trim()) {
-        errors.push("GST number is required when GST registered")
-      } else if (!GST_NUMBER_REGEX.test(step3.gstNumber.trim().toUpperCase())) {
+      if (step3.gstNumber?.trim() && !GST_NUMBER_REGEX.test(step3.gstNumber.trim().toUpperCase())) {
         errors.push("GST number must be a valid 15-character GSTIN")
       }
-      if (!step3.gstLegalName?.trim()) {
-        errors.push("GST legal name is required when GST registered")
-      } else if (!GST_LEGAL_NAME_REGEX.test(step3.gstLegalName.trim())) {
+      if (step3.gstLegalName?.trim() && !GST_LEGAL_NAME_REGEX.test(step3.gstLegalName.trim())) {
         errors.push("GST legal name must contain only letters")
-      }
-      if (!step3.gstAddress?.trim()) {
-        errors.push("GST registered address is required when GST registered")
-      }
-      // Validate GST image if GST registered
-      if (!step3.gstImage) {
-        errors.push("GST image is required when GST registered")
-      } else {
-        const isValidGstImage =
-          isUploadableFile(step3.gstImage) ||
-          (step3.gstImage?.url && typeof step3.gstImage.url === 'string') ||
-          (typeof step3.gstImage === 'string' && step3.gstImage.startsWith('http'))
-        if (!isValidGstImage) {
-          errors.push("Please upload a valid GST image")
-        }
       }
     }
 
@@ -1435,28 +1381,25 @@ export default function RestaurantOnboarding() {
         // Step 3
         formData.append("panNumber", step3.panNumber || "")
         formData.append("nameOnPan", step3.nameOnPan || "")
-        if (!isUploadableFile(step3.panImage)) {
-          throw new Error("PAN image is required")
+        if (isUploadableFile(step3.panImage)) {
+          formData.append("panImage", step3.panImage)
         }
-        formData.append("panImage", step3.panImage)
 
         formData.append("gstRegistered", step3.gstRegistered ? "true" : "false")
         if (step3.gstRegistered) {
           formData.append("gstNumber", step3.gstNumber || "")
           formData.append("gstLegalName", step3.gstLegalName || "")
           formData.append("gstAddress", step3.gstAddress || "")
-          if (!isUploadableFile(step3.gstImage)) {
-            throw new Error("GST image is required when GST registered")
+          if (isUploadableFile(step3.gstImage)) {
+            formData.append("gstImage", step3.gstImage)
           }
-          formData.append("gstImage", step3.gstImage)
         }
 
         formData.append("fssaiNumber", step3.fssaiNumber || "")
         formData.append("fssaiExpiry", step3.fssaiExpiry || "")
-        if (!isUploadableFile(step3.fssaiImage)) {
-          throw new Error("FSSAI image is required")
+        if (isUploadableFile(step3.fssaiImage)) {
+          formData.append("fssaiImage", step3.fssaiImage)
         }
-        formData.append("fssaiImage", step3.fssaiImage)
 
         formData.append("accountNumber", step3.accountNumber || "")
         formData.append("ifscCode", (step3.ifscCode || "").toUpperCase())
@@ -2255,7 +2198,7 @@ export default function RestaurantOnboarding() {
   const renderStep3 = () => (
     <div className="space-y-6">
       <section className="bg-white p-4 sm:p-6 rounded-md space-y-4">
-        <h2 className="text-lg font-semibold text-black">PAN details</h2>
+        <h2 className="text-lg font-semibold text-black">PAN details <span className="text-xs font-normal text-gray-500">(optional)</span></h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <Label className="text-xs text-gray-700">PAN number</Label>
@@ -2344,7 +2287,7 @@ export default function RestaurantOnboarding() {
       </section>
 
       <section className="bg-white p-4 sm:p-6 rounded-md space-y-4">
-        <h2 className="text-lg font-semibold text-black">GST details</h2>
+        <h2 className="text-lg font-semibold text-black">GST details <span className="text-xs font-normal text-gray-500">(optional)</span></h2>
         <div className="flex gap-4 items-center text-sm">
           <span className="text-gray-700">GST registered?</span>
           <button
@@ -2451,7 +2394,7 @@ export default function RestaurantOnboarding() {
       </section>
 
       <section className="bg-white p-4 sm:p-6 rounded-md space-y-4">
-        <h2 className="text-lg font-semibold text-black">FSSAI details</h2>
+        <h2 className="text-lg font-semibold text-black">FSSAI details <span className="text-xs font-normal text-gray-500">(optional)</span></h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <Input
             value={step3.fssaiNumber || ""}

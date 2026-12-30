@@ -3,6 +3,8 @@ import { useNavigate } from "react-router-dom"
 import { Search, Menu, ChevronRight, MapPin, X, Bell } from "lucide-react"
 import { restaurantAPI } from "@food/api"
 import { getCachedSettings, loadBusinessSettings } from "@common/utils/businessSettings"
+import { API_BASE_URL } from "@food/api/config"
+import { normalizeImageUrl } from "@food/utils/imageUtils"
 import useNotificationInbox from "@food/hooks/useNotificationInbox"
 
 const debugLog = (...args) => {}
@@ -325,7 +327,14 @@ export default function RestaurantNavbar({
     <div className="w-full bg-white border-b border-gray-200 px-4 py-3 flex items-center justify-between">
       {/* Left Side - Restaurant Info */}
       <div className="flex-1 min-w-0 pr-4 flex items-center gap-3">
-        {logoUrl && (
+        {/* Restaurant's own photo once uploaded, app logo until then */}
+        {restaurantData?.profileImage?.url || typeof restaurantData?.profileImage === "string" && restaurantData.profileImage ? (
+          <img
+            src={normalizeImageUrl(restaurantData.profileImage.url || restaurantData.profileImage, API_BASE_URL)}
+            alt="Restaurant"
+            className="h-10 w-10 shrink-0 object-cover rounded-full border border-gray-200"
+          />
+        ) : logoUrl && (
           <img src={logoUrl} alt="Logo" className="h-10 w-10 object-contain rounded-lg" />
         )}
         <div className="min-w-0">

@@ -4,6 +4,7 @@ import { Printer, Volume2, VolumeX, ChevronDown, ChevronUp, Minus, Plus, Calenda
 import { toast } from 'sonner';
 import notificationSound from '@food/assets/audio/alert.mp3';
 import { restaurantAPI } from '@food/api';
+import { getRestaurantNetAmount } from '@food/utils/restaurantEarning';
 import { useRestaurantNotifications } from '@food/hooks/useRestaurantNotifications';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -94,41 +95,6 @@ export default function GlobalNewOrderPopup() {
       .filter(Boolean);
 
     return keys.some((k) => shownOrdersRef.current.has(k));
-  };
-
-  const getPopupOrderTotal = (orderLike) => {
-    if (!orderLike) return 0;
-
-    const rawItems = Array.isArray(orderLike.items) ? orderLike.items : [];
-    const visibleItems = getRestaurantVisibleItems(rawItems);
-    const hasFilteredMixedItems = visibleItems.length > 0 && visibleItems.length !== rawItems.length;
-
-    if (hasFilteredMixedItems) {
-      const visibleItemsTotal = visibleItems.reduce((sum, item) => {
-        const price = Number(item?.price || 0);
-        const qty = Number(item?.quantity || 0);
-        return sum + (Number.isFinite(price) ? price : 0) * (Number.isFinite(qty) ? qty : 0);
-      }, 0);
-
-      return Number.isFinite(visibleItemsTotal) ? visibleItemsTotal : 0;
-    }
-
-    const directTotal = Number(orderLike.total);
-    if (Number.isFinite(directTotal) && directTotal > 0) return directTotal;
-
-    const pricingTotal = Number(orderLike.pricing?.total);
-    if (Number.isFinite(pricingTotal) && pricingTotal > 0) return pricingTotal;
-
-    const amountDue = Number(orderLike.payment?.amountDue);
-    if (Number.isFinite(amountDue) && amountDue > 0) return amountDue;
-
-    const itemsTotal = visibleItems.reduce((sum, item) => {
-      const price = Number(item?.price || 0);
-      const qty = Number(item?.quantity || 0);
-      return sum + (Number.isFinite(price) ? price : 0) * (Number.isFinite(qty) ? qty : 0);
-    }, 0);
-
-    return Number.isFinite(itemsTotal) ? itemsTotal : 0;
   };
 
   // Restaurant notifications hook for real-time orders
@@ -277,7 +243,7 @@ export default function GlobalNewOrderPopup() {
               restaurantId: orderToPopup.restaurantId,
               restaurantName: orderToPopup.restaurantName,
               items: getRestaurantVisibleItems(orderToPopup.items || []),
-              total: orderToPopup.pricing?.total || 0,
+              pricing: orderToPopup.pricing,
               customerAddress: orderToPopup.address,
               status: orderToPopup.status,
               createdAt: orderToPopup.createdAt,
@@ -740,8 +706,11 @@ export default function GlobalNewOrderPopup() {
       // Total
       doc.setFont("helvetica", "bold");
       doc.setFontSize(12);
-      const totalAmount = orderToPrint.pricing?.total || orderToPrint.total || 0;
-      doc.text(`Total: Rs. ${Number(totalAmount).toFixed(2)}`, 20, yPos);
+      const totalAmount = printableItems.reduce(
+        (sum, item) => sum + Number(item.price || 0) * Number(item.quantity || item.qty || 1),
+        0,
+      );
+      doc.text(`Items Total: Rs. ${Number(totalAmount).toFixed(2)}`, 20, yPos);
 
       // Payment status
       yPos += 10;
@@ -1042,7 +1011,7 @@ export default function GlobalNewOrderPopup() {
                     </div>
                   )}
 
-                  {/* Total bill */}
+                  {/* Restaurant's own earning */}
                   <div className="mb-4 flex items-center justify-between py-3 border-y border-gray-200">
                     <div className="flex items-center gap-2">
                       <svg
@@ -1058,11 +1027,11 @@ export default function GlobalNewOrderPopup() {
                         />
                       </svg>
                       <span className="text-sm font-semibold text-gray-900">
-                        Total bill
+                        Your earning
                       </span>
                     </div>
                     <span className="text-base font-bold text-gray-900">
-                      ₹{getPopupOrderTotal(popupOrder || newOrder)}
+                      ₹{getRestaurantNetAmount(popupOrder || newOrder)}
                     </span>
                   </div>
 

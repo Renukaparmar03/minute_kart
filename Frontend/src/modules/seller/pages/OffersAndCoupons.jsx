@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
+import { createPortal } from "react-dom";
 import { 
   ArrowLeft, 
   Plus, 
@@ -288,10 +289,10 @@ export default function OffersAndCoupons() {
       </div>
 
       {/* Create New Offer Modal */}
-      {showCreateModal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl animate-in slide-in-from-bottom duration-200">
-            <div className="flex items-center justify-between mb-4 border-b pb-3">
+      {showCreateModal && createPortal(
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white w-full max-w-md max-h-[92dvh] flex flex-col rounded-t-3xl sm:rounded-3xl p-4 sm:p-6 shadow-2xl animate-in slide-in-from-bottom duration-200">
+            <div className="flex shrink-0 items-center justify-between mb-3 border-b pb-3">
               <div className="flex items-center gap-2">
                 <Sparkles className="w-5 h-5 text-[#16a34a]" />
                 <h2 className="text-lg font-bold text-slate-900">Create New Offer</h2>
@@ -304,7 +305,9 @@ export default function OffersAndCoupons() {
               </button>
             </div>
 
-            <form onSubmit={handleCreateOffer} className="space-y-4">
+            <form onSubmit={handleCreateOffer} className="flex min-h-0 flex-col">
+              {/* Fields scroll; the save button below stays visible */}
+              <div className="min-h-0 overflow-y-auto overscroll-contain space-y-3 sm:space-y-4 pb-1">
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Coupon Title</label>
                 <input
@@ -378,7 +381,9 @@ export default function OffersAndCoupons() {
                 />
               </div>
 
-              <div className="pt-2">
+              </div>
+
+              <div className="shrink-0 pt-3 pb-[env(safe-area-inset-bottom)]">
                 <Button
                   type="submit"
                   disabled={isSubmitting}
@@ -389,7 +394,8 @@ export default function OffersAndCoupons() {
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

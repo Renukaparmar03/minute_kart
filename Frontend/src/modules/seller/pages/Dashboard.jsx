@@ -106,8 +106,6 @@ const Dashboard = () => {
     {
       label: "Total Revenue",
       value: statsData?.overview?.totalSales || "₹0",
-      change: "+12.5%",
-      changeType: "increase",
       icon: DollarSign,
       iconBg: "bg-emerald-100",
       iconColor: "text-emerald-600",
@@ -119,8 +117,6 @@ const Dashboard = () => {
     {
       label: "Total Orders",
       value: statsData?.overview?.totalOrders || "0",
-      change: "+8.2%",
-      changeType: "increase",
       icon: ShoppingBag,
       iconBg: "bg-orange-100",
       iconColor: "text-orange-600",
@@ -132,8 +128,6 @@ const Dashboard = () => {
     {
       label: "Avg Order Value",
       value: statsData?.overview?.avgOrderValue || "₹0",
-      change: "+2",
-      changeType: "increase",
       icon: Package,
       iconBg: "bg-blue-100",
       iconColor: "text-blue-600",
@@ -145,8 +139,6 @@ const Dashboard = () => {
     {
       label: "Pending Orders",
       value: safeOrders.filter((o) => o.status === "pending").length.toString(),
-      change: "-3",
-      changeType: "decrease",
       icon: Clock,
       iconBg: "bg-purple-100",
       iconColor: "text-purple-600",
@@ -264,16 +256,6 @@ const Dashboard = () => {
       address: addressStr || "—",
       items,
       total: resolveSellerReceivable(order),
-      pricing: {
-        subtotal: Number(order.pricing?.subtotal || 0),
-        commission: Number(order.pricing?.commission || 0),
-        total: Number(order.pricing?.total || 0),
-        receivable: resolveSellerReceivable(order),
-        deliveryFee: Number(order.pricing?.deliveryFee || 0),
-        handlingFee: Number(order.pricing?.handlingFee || 0),
-        platformFee: Number(order.pricing?.platformFee || 0),
-        gstAmount: Number(order.pricing?.gstAmount || order.pricing?.gst || 0),
-      },
       status: order.status || "pending",
       payment:
         order.payment?.method === "cash" || order.payment?.method === "cod"
@@ -362,21 +344,23 @@ const Dashboard = () => {
             </div>
             
             <div className={cn("mt-2 flex items-center justify-between border-t pt-1.5", stat.isDark ? "border-white/20" : "border-slate-50")}>
-              <span
-                className={cn(
-                  "text-[10px] font-bold flex items-center gap-0.5",
-                  stat.changeType === "increase"
-                    ? (stat.isDark ? "text-white" : "text-emerald-600")
-                    : (stat.isDark ? "text-white/90" : "text-rose-600"),
-                )}>
-                <TrendingUp
+              {stat.change && (
+                <span
                   className={cn(
-                    "h-3 w-3",
-                    stat.changeType === "decrease" && "rotate-180",
-                  )}
-                />
-                {stat.change}
-              </span>
+                    "text-[10px] font-bold flex items-center gap-0.5",
+                    stat.changeType === "increase"
+                      ? (stat.isDark ? "text-white" : "text-emerald-600")
+                      : (stat.isDark ? "text-white/90" : "text-rose-600"),
+                  )}>
+                  <TrendingUp
+                    className={cn(
+                      "h-3 w-3",
+                      stat.changeType === "decrease" && "rotate-180",
+                    )}
+                  />
+                  {stat.change}
+                </span>
+              )}
               <span className={cn("text-[9px] font-medium truncate ml-1", stat.isDark ? "text-white/60" : "text-slate-400")}>
                 {stat.description}
               </span>
@@ -403,12 +387,13 @@ const Dashboard = () => {
           </div>
           
           <div className="mt-3 flex items-center justify-between">
-            <span className="text-[11px] font-bold text-[#86f3b0]">
-              {stats[0].change}
-            </span>
-            <span className="text-[11px] font-medium flex items-center gap-1 cursor-pointer">
+            <button
+              type="button"
+              onClick={() => navigate("/seller/analytics")}
+              className="ml-auto text-[11px] font-medium flex items-center gap-1 cursor-pointer py-1"
+            >
               View Report <ArrowUpRight className="h-3 w-3" />
-            </span>
+            </button>
           </div>
         </Card>
       </div>
@@ -603,7 +588,7 @@ const Dashboard = () => {
                     </div>
                   </td>
                   <td className="py-4 px-4 align-middle"><span className="text-sm text-slate-600">{new Date(order.createdAt).toLocaleDateString()}</span></td>
-                  <td className="py-4 px-4 align-middle"><span className="text-sm font-semibold text-slate-900">₹{order.pricing?.total || 0}</span></td>
+                  <td className="py-4 px-4 align-middle"><span className="text-sm font-semibold text-slate-900">₹{resolveSellerReceivable(order)}</span></td>
                   <td className="py-4 px-4 align-middle"><Badge variant={getStatusColor(order.status)} className="capitalize">{order.status}</Badge></td>
                   <td className="py-4 px-4 text-center align-middle">
                     <button onClick={() => { setSelectedOrder(normalizeOrderForModal(order)); setIsOrderModalOpen(true); }} className="text-slate-600 hover:text-primary transition-colors p-1"><Eye className="h-4 w-4" /></button>
@@ -630,7 +615,7 @@ const Dashboard = () => {
                   <div className="h-5 w-5 rounded-full bg-slate-100 flex items-center justify-center text-[9px] font-semibold text-slate-600">{order.customer?.name?.split(" ").map((n) => n[0]).join("") || "C"}</div>
                   <span className="text-[11px] font-medium text-slate-700">{order.customer?.name || "Customer"}</span>
                 </div>
-                <span className="text-sm font-black text-slate-900">₹{order.pricing?.total || 0}</span>
+                <span className="text-sm font-black text-slate-900">₹{resolveSellerReceivable(order)}</span>
               </div>
             </div>
           ))}
@@ -761,73 +746,9 @@ const Dashboard = () => {
                         Order Summary
                       </h4>
                       <div className="space-y-2">
-                        <div className="flex justify-between text-xs">
-                          <span className="font-bold text-slate-600">
-                            Items subtotal
-                          </span>
-                          <span className="font-black text-slate-900">
-                            {formatMoney(selectedOrder.pricing?.subtotal)}
-                          </span>
-                        </div>
-                        <div className="flex justify-between text-xs">
-                          <span className="font-bold text-slate-600">
-                            Delivery fee
-                          </span>
-                          <span className="font-black text-slate-900">
-                            {formatMoney(selectedOrder.pricing?.deliveryFee)}
-                          </span>
-                        </div>
-                        <div className="flex justify-between text-xs">
-                          <span className="font-bold text-slate-600">
-                            Handling charge
-                          </span>
-                          <span className="font-black text-slate-900">
-                            {formatMoney(selectedOrder.pricing?.handlingFee)}
-                          </span>
-                        </div>
-                        <div className="flex justify-between text-xs">
-                          <span className="font-bold text-slate-600">
-                            Platform fee
-                          </span>
-                          <span className="font-black text-slate-900">
-                            {formatMoney(selectedOrder.pricing?.platformFee)}
-                          </span>
-                        </div>
-                        <div className="flex justify-between text-xs">
-                          <span className="font-bold text-slate-600">
-                            GST
-                          </span>
-                          <span className="font-black text-slate-900">
-                            {formatMoney(selectedOrder.pricing?.gstAmount)}
-                          </span>
-                        </div>
-                        <div className="h-px bg-primary/10 my-2" />
-                        <div className="flex justify-between text-xs">
-                          <span className="font-bold text-slate-900">
-                            Customer paid
-                          </span>
-                          <span className="font-black text-slate-900">
-                            {formatMoney(
-                              (selectedOrder.pricing?.subtotal || 0) +
-                              (selectedOrder.pricing?.deliveryFee || 0) +
-                              (selectedOrder.pricing?.handlingFee || 0) +
-                              (selectedOrder.pricing?.platformFee || 0) +
-                              (selectedOrder.pricing?.gstAmount || 0)
-                            )}
-                          </span>
-                        </div>
-                        <div className="flex justify-between text-xs">
-                          <span className="font-bold text-slate-600">
-                            Commission
-                          </span>
-                          <span className="font-black text-rose-600">
-                            -{formatMoney(selectedOrder.pricing?.commission)}
-                          </span>
-                        </div>
-                        <div className="h-px bg-primary/10 my-2" />
                         <div className="flex justify-between text-sm">
                           <span className="font-black text-slate-900">
-                            Seller Receivable
+                            Your Earning
                           </span>
                           <span className="font-black text-primary">
                             {formatMoney(selectedOrder.total)}

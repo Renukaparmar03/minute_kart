@@ -431,14 +431,6 @@ const Returns = () => {
                                                 0}
                                         </span>
                                     </p>
-                                    <p className="text-xs text-slate-700">
-                                        Return delivery commission:{" "}
-                                        <span className="font-black">
-                                            ₹
-                                            {selectedReturn.returnDeliveryCommission ||
-                                                0}
-                                        </span>
-                                    </p>
                                 </div>
                             </div>
 

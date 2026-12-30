@@ -72,7 +72,7 @@ const Earnings = () => {
   };
 
   const filteredStats = React.useMemo(() => {
-    if (!data?.balances) return { net: 0, gross: 0, comm: 0, del: 0, pending: 0 };
+    if (!data?.balances) return { net: 0, pending: 0 };
     
     const balances = data.balances;
     const ledger = Array.isArray(data?.ledger) ? data.ledger : [];
@@ -80,9 +80,6 @@ const Earnings = () => {
     if (activeTab === "This Month" || ledger.length === 0) {
        return {
            net: Number(balances.totalNetEarnings ?? 0),
-           gross: Number(balances.grossSales ?? 0),
-           comm: Number(balances.totalCommission ?? 0),
-           del: Number(balances.deliveryFees ?? 0),
            pending: Number(balances.pendingPayouts ?? 0),
        };
     }
@@ -109,14 +106,8 @@ const Earnings = () => {
         }
     });
 
-    const overallNet = Number(balances.totalNetEarnings ?? 0);
-    const ratio = overallNet > 0 ? (sumAmount / overallNet) : 0;
-    
     return {
         net: sumAmount,
-        gross: Math.round(Number(balances.grossSales ?? 0) * ratio),
-        comm: Math.round(Number(balances.totalCommission ?? 0) * ratio),
-        del: Math.round(Number(balances.deliveryFees ?? 0) * ratio),
         pending: Number(balances.pendingPayouts ?? 0),
     };
   }, [data, activeTab]);
@@ -196,44 +187,6 @@ const Earnings = () => {
           <h2 className="text-3xl font-black text-slate-900 mt-1">
             ₹{filteredStats.net.toLocaleString()}
           </h2>
-
-          <div className="mt-6 space-y-4">
-            <div className="flex justify-between items-center text-sm">
-              <div className="flex items-center gap-2">
-                <div className="h-2 w-2 rounded-full bg-emerald-500"></div>
-                <span className="text-slate-600 font-bold">Gross Sales</span>
-              </div>
-              <div className="font-black text-slate-900">
-                ₹{filteredStats.gross.toLocaleString()}
-              </div>
-            </div>
-
-            <div className="flex justify-between items-center text-sm">
-              <div className="flex items-center gap-2">
-                <div className="h-2 w-2 rounded-full bg-rose-500"></div>
-                <span className="text-slate-600 font-bold">Admin Commission</span>
-              </div>
-              <div className="font-black text-rose-600 flex items-center gap-1">
-                - ₹{filteredStats.comm.toLocaleString()}
-                <span className="text-[10px] text-slate-400 font-bold">
-                  ({filteredStats.gross ? Math.round((filteredStats.comm / filteredStats.gross) * 100) : 0}%)
-                </span>
-              </div>
-            </div>
-
-            <div className="flex justify-between items-center text-sm">
-              <div className="flex items-center gap-2">
-                <div className="h-2 w-2 rounded-full bg-orange-500"></div>
-                <span className="text-slate-600 font-bold">Delivery Charges</span>
-              </div>
-              <div className="font-black text-rose-600 flex items-center gap-1">
-                - ₹{filteredStats.del.toLocaleString()}
-                <span className="text-[10px] text-slate-400 font-bold">
-                  ({filteredStats.gross ? Math.round((filteredStats.del / filteredStats.gross) * 100) : 0}%)
-                </span>
-              </div>
-            </div>
-          </div>
         </div>
 
         <div className="px-1 mt-4">
@@ -257,14 +210,14 @@ const Earnings = () => {
 
       {/* Desktop View */}
       <div className="hidden md:block space-y-6 mt-6">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div>
           <BlurFade delay={0.2}>
           <Card className="bg-gradient-to-br from-indigo-600 to-blue-700 text-white border-none shadow-lg h-full">
             <div className="flex justify-between items-start">
               <div>
                 <p className="text-indigo-100 font-medium">Total Net Earnings</p>
                 <h3 className="text-4xl font-bold mt-2">₹{Number(data?.balances?.totalNetEarnings ?? 0).toLocaleString()}</h3>
-                <p className="text-xs text-indigo-200 mt-2">After all deductions</p>
+                <p className="text-xs text-indigo-200 mt-2">Your final amount</p>
               </div>
               <div className="p-3 bg-white/20 rounded-xl">
                 <DollarSign className="h-8 w-8 text-white" />
@@ -273,36 +226,6 @@ const Earnings = () => {
             <div className="mt-8 flex items-center text-indigo-100 bg-white/10 w-fit px-3 py-1 rounded-full text-sm">
               <TrendingUp className="mr-2" />
               <span>Real-time earnings data</span>
-            </div>
-          </Card>
-        </BlurFade>
-
-        <BlurFade delay={0.3}>
-          <Card className="h-full border-none shadow-md bg-white p-6 flex flex-col justify-between group hover:shadow-xl transition-all duration-300">
-            <div className="flex justify-between items-start">
-              <div className="w-full">
-                <p className="text-xs font-black text-slate-600 uppercase tracking-widest mb-4">
-                  Earnings Breakdown
-                </p>
-                <div className="space-y-3">
-                  <div className="flex justify-between items-center text-sm">
-                    <span className="text-slate-500 font-medium">Gross Sales (Incl. Delivery)</span>
-                    <span className="text-slate-900 font-bold">₹{Number(data?.balances?.grossSales ?? 0).toLocaleString()}</span>
-                  </div>
-                  <div className="flex justify-between items-center text-sm">
-                    <span className="text-slate-500 font-medium">Admin Commission</span>
-                    <span className="text-rose-500 font-bold">- ₹{Number(data?.balances?.totalCommission ?? 0).toLocaleString()}</span>
-                  </div>
-                  <div className="flex justify-between items-center text-sm">
-                    <span className="text-slate-500 font-medium">Delivery Charges</span>
-                    <span className="text-rose-500 font-bold">- ₹{Number(data?.balances?.deliveryFees ?? 0).toLocaleString()}</span>
-                  </div>
-                  <div className="pt-2 border-t border-slate-100 flex justify-between items-center">
-                    <span className="text-slate-900 font-black">Net Payout</span>
-                    <span className="text-emerald-600 font-black">₹{Number(data?.balances?.totalNetEarnings ?? 0).toLocaleString()}</span>
-                  </div>
-                </div>
-              </div>
             </div>
           </Card>
         </BlurFade>

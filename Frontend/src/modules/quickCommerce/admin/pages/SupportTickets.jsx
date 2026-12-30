@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { adminApi } from "../services/adminApi";
 import { useToast } from "@shared/components/ui/Toast";
 
+import SupportVideosManager from "@/modules/common/admin/components/SupportVideosManager"
+
 export default function SupportTickets() {
   const { showToast } = useToast();
   const [tickets, setTickets] = useState([]);
@@ -66,6 +68,7 @@ export default function SupportTickets() {
   return (
     <div className="p-4 lg:p-6 bg-slate-50 min-h-screen">
       <div className="max-w-7xl mx-auto">
+        <SupportVideosManager audience="seller" />
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 mb-6 space-y-4">
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
             <div>

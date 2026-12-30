@@ -13,6 +13,8 @@ import {
 } from 'react-icons/hi';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { cn } from '@/lib/utils';
+import { API_BASE_URL } from '@food/api/config';
+import { normalizeImageUrl } from '@food/utils/imageUtils';
 import { sellerApi } from '@/modules/seller/services/sellerApi';
 import { AnimatePresence } from 'framer-motion';
 import NotificationPopup from './NotificationPopup';
@@ -145,7 +147,11 @@ const Topbar = ({ onMenuClick }) => {
                 >
                     <div className="flex items-center gap-2 md:gap-4">
                         <div className="h-9 w-9 md:h-10 md:w-10 rounded-full bg-white/20 flex items-center justify-center overflow-hidden shrink-0">
-                            <img src="/minutekart-logo.jpg" alt="Logo" className="w-full h-full object-cover" />
+                            <img
+                                src={user?.profileImage ? normalizeImageUrl(user.profileImage, API_BASE_URL) : "/minutekart-logo.jpg"}
+                                alt={user?.profileImage ? "Profile" : "Logo"}
+                                className="w-full h-full object-cover"
+                            />
                         </div>
                         <div className="flex flex-col">
                             <p className="text-[10px] md:text-[12px] font-medium text-white/80 leading-none">Good Morning</p>

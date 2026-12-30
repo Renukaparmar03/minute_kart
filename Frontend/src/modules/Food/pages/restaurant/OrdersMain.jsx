@@ -31,6 +31,7 @@ import BottomNavOrders from "@food/components/restaurant/BottomNavOrders";
 import RestaurantNavbar from "@food/components/restaurant/RestaurantNavbar";
 import notificationSound from "@food/assets/audio/alert.mp3";
 import { restaurantAPI, diningAPI, customCakeAPI } from "@food/api";
+import { getRestaurantNetAmount } from "@food/utils/restaurantEarning";
 import { useRestaurantNotifications } from "@food/hooks/useRestaurantNotifications";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
@@ -108,7 +109,6 @@ const transformOrderForList = (order) => ({
   eta: null,
   itemsSummary: buildOrderItemsSummary(order.items),
   restaurantNote: order.restaurantNote || null,
-  deliveryNote: order.note || null,
   photoUrl: getOrderPreviewItem(order.items)?.image || null,
   photoAlt: getOrderPreviewItem(order.items)?.name || "Order",
   paymentMethod: order.paymentMethod || order.payment?.method || null,
@@ -172,10 +172,9 @@ function CompletedOrders({ onSelectOrder, refreshToken = 0 , searchTerm = "" }) 
               order.deliveredAt || order.updatedAt || order.createdAt,
             itemsSummary: buildOrderItemsSummary(order.items),
             restaurantNote: order.restaurantNote || null,
-            deliveryNote: order.note || null,
             photoUrl: getOrderPreviewItem(order.items)?.image || null,
             photoAlt: getOrderPreviewItem(order.items)?.name || "Order",
-            amount: order.pricing?.total || order.total || 0,
+            amount: getRestaurantNetAmount(order),
             paymentMethod: order.paymentMethod || order.payment?.method || null,
           }));
 
@@ -329,7 +328,7 @@ function CompletedOrders({ onSelectOrder, refreshToken = 0 , searchTerm = "" }) 
                       </div>
                       <div className="flex items-baseline gap-1">
                         <span className="text-[11px] text-gray-500">
-                          Amount
+                          Your earning
                         </span>
                         <span className="text-xs font-medium text-black">
                           ₹{order.amount.toFixed(2)}
@@ -386,10 +385,9 @@ function CancelledOrders({ onSelectOrder, refreshToken = 0 , searchTerm = "" }) 
               order.cancellationReason || "No reason provided",
             itemsSummary: buildOrderItemsSummary(order.items),
             restaurantNote: order.restaurantNote || null,
-            deliveryNote: order.note || null,
             photoUrl: getOrderPreviewItem(order.items)?.image || null,
             photoAlt: getOrderPreviewItem(order.items)?.name || "Order",
-            amount: order.pricing?.total || order.total || 0,
+            amount: getRestaurantNetAmount(order),
             paymentMethod: order.paymentMethod || order.payment?.method || null,
           }));
 
@@ -566,7 +564,7 @@ function CancelledOrders({ onSelectOrder, refreshToken = 0 , searchTerm = "" }) 
                       </div>
                       <div className="flex items-baseline gap-1">
                         <span className="text-[11px] text-gray-500">
-                          Amount
+                          Your earning
                         </span>
                         <span className="text-xs font-medium text-black">
                           ₹{order.amount.toFixed(2)}
@@ -2096,15 +2094,6 @@ export default function OrdersMain() {
                 </div>
               )}
 
-              {selectedOrder.deliveryNote && (
-                <div className="mb-3 bg-blue-50 p-2.5 rounded-lg border border-blue-100">
-                  <p className="text-[11px] font-bold text-blue-800 mb-0.5 uppercase tracking-wide">Delivery Instruction (for Rider)</p>
-                  <p className="text-xs text-blue-950 font-medium">
-                    {selectedOrder.deliveryNote}
-                  </p>
-                </div>
-              )}
-
               <div className="flex items-center justify-between text-[11px] text-gray-500 mb-4">
                 {/* Hide ETA for ready orders */}
                 {selectedOrder.status !== "ready" && selectedOrder.eta && (
@@ -2161,7 +2150,6 @@ function OrderCard({
   eta,
   itemsSummary,
   restaurantNote,
-  deliveryNote,
   paymentMethod,
   photoUrl,
   photoAlt,
@@ -2206,7 +2194,6 @@ function OrderCard({
             eta,
             itemsSummary,
             restaurantNote,
-            deliveryNote,
             paymentMethod,
           })
         }
@@ -2381,7 +2368,6 @@ function PreparingOrders({
               preparingTimestamp, // Store when order started preparing
               itemsSummary: buildOrderItemsSummary(order.items),
               restaurantNote: order.restaurantNote || null,
-              deliveryNote: order.note || null,
               photoUrl: getOrderPreviewItem(order.items)?.image || null,
               photoAlt: getOrderPreviewItem(order.items)?.name || "Order",
               deliveryPartnerId: order.deliveryPartnerId || null,
@@ -2635,7 +2621,6 @@ function PreparingOrders({
                 eta={etaDisplay}
                 itemsSummary={order.itemsSummary}
                 restaurantNote={order.restaurantNote}
-                deliveryNote={order.deliveryNote}
                 photoUrl={order.photoUrl}
                 photoAlt={order.photoAlt}
                 paymentMethod={order.paymentMethod}
@@ -2694,7 +2679,6 @@ function ReadyOrders({ onSelectOrder, refreshToken = 0, searchTerm = "" }) {
             eta: null, // Don't show ETA for ready orders
             itemsSummary: buildOrderItemsSummary(order.items),
             restaurantNote: order.restaurantNote || null,
-            deliveryNote: order.note || null,
             photoUrl: getOrderPreviewItem(order.items)?.image || null,
             photoAlt: getOrderPreviewItem(order.items)?.name || "Order",
             paymentMethod: order.paymentMethod || order.payment?.method || null,
@@ -2816,7 +2800,6 @@ const OutForDeliveryOrders = ({ onSelectOrder, refreshToken = 0 , searchTerm = "
             eta: null,
             itemsSummary: buildOrderItemsSummary(order.items),
             restaurantNote: order.restaurantNote || null,
-            deliveryNote: order.note || null,
             photoUrl: getOrderPreviewItem(order.items)?.image || null,
             photoAlt: getOrderPreviewItem(order.items)?.name || "Order",
             paymentMethod: order.paymentMethod || order.payment?.method || null,
@@ -2932,7 +2915,6 @@ function ScheduledOrders({ onSelectOrder, refreshToken = 0 , searchTerm = "" }) 
             scheduledAt: order.scheduledAt,
             itemsSummary: buildOrderItemsSummary(order.items),
             restaurantNote: order.restaurantNote || null,
-            deliveryNote: order.note || null,
             photoUrl: getOrderPreviewItem(order.items)?.image || null,
             photoAlt: getOrderPreviewItem(order.items)?.name || "Order",
             paymentMethod: order.paymentMethod || order.payment?.method || null,

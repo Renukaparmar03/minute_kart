@@ -413,6 +413,16 @@ const serializeSellerProfile = (seller) => ({
   },
 });
 
+const SELLER_ADDRESS_FIELDS = [
+  "addressLine1",
+  "addressLine2",
+  "landmark",
+  "area",
+  "city",
+  "state",
+  "pincode",
+];
+
 const objectIdOrNull = (value) =>
   mongoose.Types.ObjectId.isValid(value)
     ? new mongoose.Types.ObjectId(value)
@@ -446,6 +456,8 @@ const parseVariants = (raw, fallback = {}) => {
 
   const variants = arr(parsed)
     .map((variant, index) => ({
+      // Keep the id on edit: placed orders and carts refer to variants by it.
+      ...(mongoose.isValidObjectId(variant?._id) ? { _id: variant._id } : {}),
       name: str(variant?.name) || `Variant ${index + 1}`,
       price: num(variant?.price, fallback.price),
       salePrice: num(variant?.salePrice, fallback.salePrice),
@@ -636,6 +648,16 @@ const parseProductPayload = async (req, existingProduct = null) => {
   });
   const firstVariant = variants[0] || {};
 
+  // Product stock and variant stock must agree: one variant mirrors the product,
+  // several variants add up to it.
+  let stock;
+  if (variants.length === 1) {
+    stock = Math.max(0, num(req.body?.stock, firstVariant.stock));
+    firstVariant.stock = stock;
+  } else {
+    stock = variants.reduce((sum, variant) => sum + variant.stock, 0);
+  }
+
   return {
     name: str(req.body?.name) || existingProduct?.name || "Untitled Product",
     slug:
@@ -657,10 +679,7 @@ const parseProductPayload = async (req, existingProduct = null) => {
       req.body?.salePrice,
       firstVariant?.salePrice ?? existingProduct?.salePrice ?? 0,
     ),
-    stock: Math.max(
-      0,
-      num(req.body?.stock, firstVariant?.stock ?? existingProduct?.stock ?? 0),
-    ),
+    stock,
     lowStockAlert: Math.max(
       0,
       num(req.body?.lowStockAlert, existingProduct?.lowStockAlert ?? 5),
@@ -1168,13 +1187,25 @@ export const adjustSellerStockController = async (req, res) => {
       return sendError(res, 404, "Product not found");
     }
 
-    const nextStock = Math.max(0, num(product.stock) + quantity);
+    const variants = Array.isArray(product.variants) ? product.variants : [];
+    let nextStock;
+    if (variants.length > 1) {
+      // Restocks go to the first variant; removals carry on to the next when one runs out.
+      let remaining = quantity;
+      for (const variant of variants) {
+        const before = num(variant.stock);
+        variant.stock = Math.max(0, before + remaining);
+        remaining -= variant.stock - before;
+        if (remaining === 0) break;
+      }
+      nextStock = variants.reduce((sum, variant) => sum + num(variant.stock), 0);
+    } else {
+      nextStock = Math.max(0, num(product.stock) + quantity);
+      if (variants.length === 1) variants[0].stock = nextStock;
+    }
     product.stock = nextStock;
     product.status = nextStock === 0 ? "inactive" : "active";
     product.isActive = nextStock > 0;
-    if (Array.isArray(product.variants) && product.variants.length > 0) {
-      product.variants[0].stock = nextStock;
-    }
     await product.save();
 
     await SellerStockAdjustment.create({
@@ -1262,6 +1293,17 @@ export const updateSellerProfileController = async (req, res) => {
 
     seller.serviceRadius = Math.max(1, Math.min(100, radius || 5));
     if (Number.isFinite(lat) && Number.isFinite(lng)) {
+      // Keep saved address parts only while the pin is unchanged; a new pin makes them stale.
+      const samePin =
+        seller.location?.latitude === lat && seller.location?.longitude === lng;
+      const addressParts = Object.fromEntries(
+        SELLER_ADDRESS_FIELDS.map((field) => [
+          field,
+          req.body?.[field] !== undefined
+            ? str(req.body[field])
+            : (samePin && seller.location?.[field]) || "",
+        ]),
+      );
       seller.location = {
         type: "Point",
         coordinates: [lng, lat],
@@ -1269,6 +1311,7 @@ export const updateSellerProfileController = async (req, res) => {
         longitude: lng,
         formattedAddress: address || (seller.location ? (seller.location.formattedAddress || seller.location.address) : ""),
         address: address || (seller.location ? seller.location.address : ""),
+        ...addressParts,
       };
       seller.markModified("location");
     } else if (address) {

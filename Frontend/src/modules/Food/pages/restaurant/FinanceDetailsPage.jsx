@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react"
+import { useState, useRef, useEffect, useMemo } from "react"
 import { useNavigate, useLocation } from "react-router-dom"
 import useRestaurantBackNavigation from "@food/hooks/useRestaurantBackNavigation"
 import { motion, AnimatePresence } from "framer-motion"
@@ -75,35 +75,10 @@ export default function FinanceDetailsPage() {
   // Settlement data with real values from financeData
   const settlementData = useMemo(() => {
     const cycle = financeData?.currentCycle || {};
-    const summary = financeData?.invoiceSummary || {};
     
     return {
       totalOrders: cycle.totalOrders || 0,
-      netOrderValue: {
-        itemSubtotal: summary.subtotal || 0,
-        totalGSTCollected: summary.taxes || 0,
-        restaurantDiscountPromos: 0,
-        restaurantDiscountOthers: 0,
-        total: summary.subtotal || 0
-      },
-      additions: {
-        tds194H: 0,
-        tds194C: 0,
-        total: 0
-      },
-      orderLevelDeductions: {
-        total: 0
-      },
-      taxDeductions: {
-        gstOnServiceFees: 0,
-        tds194O: 0,
-        gstPaidByOyeChotuu: 0,
-        total: summary.taxes || 0
-      },
-      investmentsInGrowth: {
-        onlineOrderingAds: 0,
-        total: 0
-      },
+      totalEarnings: cycle.totalEarnings || 0,
       estimatedPayout: cycle.estimatedPayout || 0,
       start: cycle.start?.day || "15",
       end: cycle.end?.day || "21",
@@ -261,266 +236,20 @@ export default function FinanceDetailsPage() {
                       </div>
                     </div>
 
-                    {/* Net order value (A) */}
-                    <div className="border-b border-gray-100">
-                      <button
-                        onClick={() => toggleSection('netOrderValue')}
-                        className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 transition-colors"
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-semibold text-gray-900">Net order value (A)</span>
-                        </div>
-                        <div className="flex items-center gap-3">
-                          <span className="text-sm font-semibold text-gray-900">
-                            ₹{(settlementData.netOrderValue?.total || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                          </span>
-                          {expandedSections.netOrderValue ? (
-                            <ChevronUp className="w-4 h-4 text-gray-500" />
-                          ) : (
-                            <ChevronDown className="w-4 h-4 text-gray-500" />
-                          )}
-                        </div>
-                      </button>
-                      <AnimatePresence>
-                        {expandedSections.netOrderValue && (
-                          <motion.div
-                            initial={{ height: 0, opacity: 0 }}
-                            animate={{ height: 'auto', opacity: 1 }}
-                            exit={{ height: 0, opacity: 0 }}
-                            transition={{ duration: 0.2 }}
-                            className="overflow-hidden"
-                          >
-                            <div className="px-4 pb-3 space-y-2 border-t border-dashed border-gray-200">
-                              <div className="flex items-center justify-between py-2">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-sm text-gray-700">Item subtotal</span>
-                                  <Info className="w-3.5 h-3.5 text-gray-400" />
-                                </div>
-                                <span className="text-sm font-medium text-gray-900">
-                                  ₹{settlementData.netOrderValue.itemSubtotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between py-2 border-t border-dashed border-gray-200">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-sm text-gray-700">Total GST collected from customers</span>
-                                  <Info className="w-3.5 h-3.5 text-gray-400" />
-                                </div>
-                                <span className="text-sm font-medium text-gray-900">
-                                  ₹{(settlementData.netOrderValue?.totalGSTCollected || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between py-2 border-t border-dashed border-gray-200">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-sm text-gray-700">Restaurant discount (Promos)</span>
-                                  <Info className="w-3.5 h-3.5 text-gray-400" />
-                                </div>
-                                <span className="text-sm font-medium text-gray-900">
-                                  ₹{settlementData.netOrderValue.restaurantDiscountPromos.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between py-2 border-t border-dashed border-gray-200">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-sm text-gray-700">Restaurant discount (Flat offs, Freebies, Gold, relisted orders and others)</span>
-                                  <Info className="w-3.5 h-3.5 text-gray-400" />
-                                </div>
-                                <span className="text-sm font-medium text-gray-900">
-                                  ₹{(settlementData.netOrderValue?.restaurantDiscountOthers || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                                </span>
-                              </div>
-                            </div>
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
-                    </div>
-
-                    {/* Additions (B) */}
-                    <div className="border-b border-gray-100">
-                      <button
-                        onClick={() => toggleSection('additions')}
-                        className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 transition-colors"
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-semibold text-gray-900">Additions (B)</span>
-                        </div>
-                        <div className="flex items-center gap-3">
-                          <span className="text-sm font-semibold text-gray-900">
-                            ₹{settlementData.additions.total.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                          </span>
-                          {expandedSections.additions ? (
-                            <ChevronUp className="w-4 h-4 text-gray-500" />
-                          ) : (
-                            <ChevronDown className="w-4 h-4 text-gray-500" />
-                          )}
-                        </div>
-                      </button>
-                      <AnimatePresence>
-                        {expandedSections.additions && (
-                          <motion.div
-                            initial={{ height: 0, opacity: 0 }}
-                            animate={{ height: 'auto', opacity: 1 }}
-                            exit={{ height: 0, opacity: 0 }}
-                            transition={{ duration: 0.2 }}
-                            className="overflow-hidden"
-                          >
-                            <div className="px-4 pb-3 space-y-2 border-t border-dashed border-gray-200">
-                              <div className="flex items-center justify-between py-2">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-sm text-gray-700">TDS 194H</span>
-                                  <Info className="w-3.5 h-3.5 text-gray-400" />
-                                </div>
-                                <span className="text-sm font-medium text-gray-900">
-                                  ₹{(settlementData.additions?.tds194H || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between py-2 border-t border-dashed border-gray-200">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-sm text-gray-700">TDS 194C</span>
-                                  <Info className="w-3.5 h-3.5 text-gray-400" />
-                                </div>
-                                <span className="text-sm font-medium text-gray-900">
-                                  ₹{settlementData.additions.tds194C.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                                </span>
-                              </div>
-                            </div>
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
-                    </div>
-
-                    {/* Order level deductions (C) */}
-                    <div className="border-b border-gray-100">
-                      <button
-                        onClick={() => toggleSection('orderLevelDeductions')}
-                        className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 transition-colors"
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-semibold text-gray-900">Order level deductions (C)</span>
-                        </div>
-                        <div className="flex items-center gap-3">
-                          <span className="text-sm font-semibold text-gray-900">
-                            ₹{(settlementData.orderLevelDeductions?.total || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                          </span>
-                          {expandedSections.orderLevelDeductions ? (
-                            <ChevronUp className="w-4 h-4 text-gray-500" />
-                          ) : (
-                            <ChevronDown className="w-4 h-4 text-gray-500" />
-                          )}
-                        </div>
-                      </button>
-                    </div>
-
-                    {/* Tax deductions (D) */}
-                    <div className="border-b border-gray-100">
-                      <button
-                        onClick={() => toggleSection('taxDeductions')}
-                        className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 transition-colors"
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-semibold text-gray-900">Tax deductions (D)</span>
-                        </div>
-                        <div className="flex items-center gap-3">
-                          <span className="text-sm font-semibold text-gray-900">
-                            ₹{settlementData.taxDeductions.total.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                          </span>
-                          {expandedSections.taxDeductions ? (
-                            <ChevronUp className="w-4 h-4 text-gray-500" />
-                          ) : (
-                            <ChevronDown className="w-4 h-4 text-gray-500" />
-                          )}
-                        </div>
-                      </button>
-                      <AnimatePresence>
-                        {expandedSections.taxDeductions && (
-                          <motion.div
-                            initial={{ height: 0, opacity: 0 }}
-                            animate={{ height: 'auto', opacity: 1 }}
-                            exit={{ height: 0, opacity: 0 }}
-                            transition={{ duration: 0.2 }}
-                            className="overflow-hidden"
-                          >
-                            <div className="px-4 pb-3 space-y-2 border-t border-dashed border-gray-200">
-                              <div className="flex items-center justify-between py-2">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-sm text-gray-700">GST on service and payment mechanism fees @18%</span>
-                                  <Info className="w-3.5 h-3.5 text-gray-400" />
-                                </div>
-                                <span className="text-sm font-medium text-gray-900">
-                                  ₹{(settlementData.taxDeductions?.gstOnServiceFees || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between py-2 border-t border-dashed border-gray-200">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-sm text-gray-700">TDS 194O</span>
-                                  <Info className="w-3.5 h-3.5 text-gray-400" />
-                                </div>
-                                <span className="text-sm font-medium text-gray-900">
-                                  ₹{settlementData.taxDeductions.tds194O.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between py-2 border-t border-dashed border-gray-200">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-sm text-gray-700">GST paid by Minutekart on behalf of the restaurant u/s 9(5) of GST</span>
-                                  <Info className="w-3.5 h-3.5 text-gray-400" />
-                                </div>
-                                <span className="text-sm font-medium text-gray-900">
-                                  ₹{(settlementData.taxDeductions?.gstPaidByOyeChotuu || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                                </span>
-                              </div>
-                            </div>
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
-                    </div>
-
-                    {/* Investments in growth (E) */}
-                    <div className="border-b border-gray-100">
-                      <button
-                        onClick={() => toggleSection('investmentsInGrowth')}
-                        className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 transition-colors"
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-semibold text-gray-900">Investments in growth (E)</span>
-                        </div>
-                        <div className="flex items-center gap-3">
-                          <span className="text-sm font-semibold text-gray-900">
-                            ₹{settlementData.investmentsInGrowth.total.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                          </span>
-                          {expandedSections.investmentsInGrowth ? (
-                            <ChevronUp className="w-4 h-4 text-gray-500" />
-                          ) : (
-                            <ChevronDown className="w-4 h-4 text-gray-500" />
-                          )}
-                        </div>
-                      </button>
-                      <AnimatePresence>
-                        {expandedSections.investmentsInGrowth && (
-                          <motion.div
-                            initial={{ height: 0, opacity: 0 }}
-                            animate={{ height: 'auto', opacity: 1 }}
-                            exit={{ height: 0, opacity: 0 }}
-                            transition={{ duration: 0.2 }}
-                            className="overflow-hidden"
-                          >
-                            <div className="px-4 pb-3 space-y-2 border-t border-dashed border-gray-200">
-                              <div className="flex items-center justify-between py-2">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-sm text-gray-700">Online ordering ads</span>
-                                  <Info className="w-3.5 h-3.5 text-gray-400" />
-                                </div>
-                                <span className="text-sm font-medium text-gray-900">
-                                  ₹{(settlementData.investmentsInGrowth?.onlineOrderingAds || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                                </span>
-                              </div>
-                            </div>
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
+                    {/* Restaurant's own earnings for the cycle */}
+                    <div className="px-4 py-3 border-b border-gray-100">
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm text-gray-900">Your earnings</span>
+                        <span className="text-sm font-semibold text-gray-900">
+                          ₹{settlementData.totalEarnings.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        </span>
+                      </div>
                     </div>
 
                     {/* Est. payout */}
                     <div className="px-4 py-3 border-t-2 border-gray-900 bg-gray-50">
                       <div className="flex items-center justify-between">
-                        <span className="text-sm font-bold text-gray-900">Est. payout (A + B - C - D - E)</span>
+                        <span className="text-sm font-bold text-gray-900">Est. payout</span>
                         <span className="text-sm font-bold text-gray-900">
                           ₹{estimatedPayout.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                         </span>

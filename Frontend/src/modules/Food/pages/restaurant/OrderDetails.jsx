@@ -127,9 +127,8 @@ export default function OrderDetails() {
                 platformFee -
                 discount + deliveryTip
             )
-          const total = Math.max(0, grossTotal - deliveryTip)
-          const grossPaid = firstNumber(order.payment?.amountDue, order.payment?.amount, grossTotal) ?? grossTotal
-          const paidAmount = Math.max(0, grossPaid - deliveryTip)
+          // Delivery and platform fees are not the restaurant's, so its bill leaves them out.
+          const total = Math.max(0, grossTotal - deliveryTip - deliveryFee - platformFee)
 
           const addressParts = [
             order.address?.street,
@@ -222,20 +221,16 @@ export default function OrderDetails() {
               itemSubtotal,
               taxes,
               packagingFee,
-              deliveryFee,
-              platformFee,
               discount,
               couponDiscount,
               referralDiscount,
               total,
-              paidAmount,
               paymentStatus
             },
             deliveryPartnerId: order.deliveryPartnerId || order.dispatch?.deliveryPartnerId || null,
             dispatchStatus: order.dispatch?.status || null,
             reason: order.cancellationReason || '',
             restaurantNote: order.restaurantNote || '',
-            deliveryNote: order.note || '',
             timeline: [
               { event: 'Order placed', timestamp: new Date(order.createdAt).toLocaleString('en-GB'), status: 'completed' },
               ...(reached.confirmed ? [{ event: 'Order confirmed', timestamp: order.tracking?.confirmed?.timestamp ? new Date(order.tracking.confirmed.timestamp).toLocaleString('en-GB') : '', status: 'completed' }] : []),
@@ -461,12 +456,6 @@ export default function OrderDetails() {
     if (Number(orderData.billing.packagingFee) > 0) {
       billRows.push(["Packaging Fee:", formatMoney(orderData.billing.packagingFee)])
     }
-    if (Number(orderData.billing.deliveryFee) > 0) {
-      billRows.push(["Delivery Fee:", formatMoney(orderData.billing.deliveryFee)])
-    }
-    if (Number(orderData.billing.platformFee) > 0) {
-      billRows.push(["Platform Fee:", formatMoney(orderData.billing.platformFee)])
-    }
     if (Number(orderData.billing.discount) > 0) {
       billRows.push(["Discount:", formatDiscount(orderData.billing.discount)])
     }
@@ -490,16 +479,9 @@ export default function OrderDetails() {
 
     doc.setFont("helvetica", "bold")
     doc.setFontSize(11)
-    doc.text("Total Bill:", leftMargin, yPosition)
+    doc.text("Food Total:", leftMargin, yPosition)
     doc.text(formatMoney(orderData.billing.total), pageWidth - rightMargin, yPosition, { align: "right" })
     yPosition += 6
-    if (Number(orderData.billing.paidAmount) > 0) {
-      doc.setFont("helvetica", "normal")
-      doc.setFontSize(10)
-      doc.text("Amount Paid:", leftMargin, yPosition)
-      doc.text(formatMoney(orderData.billing.paidAmount), pageWidth - rightMargin, yPosition, { align: "right" })
-      yPosition += 6
-    }
 
     doc.setFontSize(9)
     doc.setFont("helvetica", "normal")
@@ -595,7 +577,7 @@ export default function OrderDetails() {
     
   }
 
-  // Prints the customer bill (never the restaurant's commission or earnings).
+  // Prints the food bill (no delivery/platform fees, commission or earnings).
   const handlePrintBill = () => {
     if (!orderData) return
     // App WebViews ignore window.print(), so download the PDF receipt there instead.
@@ -612,8 +594,6 @@ export default function OrderDetails() {
       row("Item subtotal", formatMoney(b.itemSubtotal)),
       row("Taxes", formatMoney(b.taxes)),
       b.packagingFee > 0 ? row("Packaging fee", formatMoney(b.packagingFee)) : "",
-      b.deliveryFee > 0 ? row("Delivery fee", formatMoney(b.deliveryFee)) : "",
-      b.platformFee > 0 ? row("Platform fee", formatMoney(b.platformFee)) : "",
       b.discount > 0 ? row("Discount", formatDiscount(b.discount)) : "",
       b.couponDiscount > 0 ? row("Coupon discount", formatDiscount(b.couponDiscount)) : "",
       b.referralDiscount > 0 ? row("Referral discount", formatDiscount(b.referralDiscount)) : "",
@@ -646,7 +626,7 @@ export default function OrderDetails() {
       <p>Address: ${esc(orderData.customer.location)}</p><hr>
       <table>${items}</table><hr>
       <table>${charges}</table><hr>
-      <table class="t">${row("Total", formatMoney(b.total))}</table>
+      <table class="t">${row("Food total", formatMoney(b.total))}</table>
       <p>Payment: ${esc(b.paymentStatus)}</p><hr>
       <p class="c">Thank you!</p>
     </body></html>`)
@@ -891,22 +871,6 @@ export default function OrderDetails() {
           </div>
         )}
 
-        {/* Delivery Note Section */}
-        {orderData.deliveryNote && (
-          <div>
-            <h2 className="text-base font-bold text-gray-900 mb-3">Delivery Instruction (for Rider)</h2>
-            <div className="bg-blue-50 border border-blue-100 rounded-lg p-4">
-              <div className="flex items-start gap-3">
-                <div className="mt-0.5 text-blue-600 font-bold">🛵</div>
-                <div>
-                  <p className="text-sm text-blue-900 font-medium">{orderData.deliveryNote}</p>
-                  <p className="text-xs text-blue-700 mt-1">Note left for delivery partner</p>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
         {/* Restaurant Earnings Section */}
         {orderData.earning && (
           <div>
@@ -916,21 +880,7 @@ export default function OrderDetails() {
                 <p className="text-sm text-gray-600">This order was cancelled, so there are no earnings for it.</p>
               ) : (
                 <>
-                  <div className="flex items-center justify-between mb-3">
-                    <span className="text-sm text-gray-600">Item subtotal</span>
-                    <span className="text-sm text-gray-900">{formatMoney(orderData.earning.itemSubtotal)}</span>
-                  </div>
-                  {orderData.earning.packagingFee > 0 && (
-                    <div className="flex items-center justify-between mb-3">
-                      <span className="text-sm text-gray-600">Packaging fee</span>
-                      <span className="text-sm text-gray-900">{formatMoney(orderData.earning.packagingFee)}</span>
-                    </div>
-                  )}
-                  <div className="flex items-center justify-between mb-3">
-                    <span className="text-sm text-red-600">Platform commission</span>
-                    <span className="text-sm text-red-600">{formatDiscount(orderData.earning.commission)}</span>
-                  </div>
-                  <div className="flex items-center justify-between border-t border-gray-200 pt-3">
+                  <div className="flex items-center justify-between">
                     <span className="text-sm font-semibold text-gray-900">
                       {orderData.status === "DELIVERED" ? "You received" : "You will receive"}
                     </span>
@@ -942,72 +892,11 @@ export default function OrderDetails() {
           </div>
         )}
 
-        {/* Bill Details Section */}
-        <div>
-          <h2 className="text-base font-bold text-gray-900 mb-3">Customer bill</h2>
-          
-          <div className="bg-white  rounded-lg p-4">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-sm text-gray-600">Item subtotal</span>
-              <span className="text-sm text-gray-900">{formatMoney(orderData.billing.itemSubtotal)}</span>
-            </div>
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-sm text-gray-600">Taxes</span>
-              <span className="text-sm text-gray-900">{formatMoney(orderData.billing.taxes)}</span>
-            </div>
-            {Number(orderData.billing.packagingFee) > 0 && (
-              <div className="flex items-center justify-between mb-3">
-                <span className="text-sm text-gray-600">Packaging fee</span>
-                <span className="text-sm text-gray-900">{formatMoney(orderData.billing.packagingFee)}</span>
-              </div>
-            )}
-            {Number(orderData.billing.deliveryFee) > 0 && (
-              <div className="flex items-center justify-between mb-3">
-                <span className="text-sm text-gray-600">Delivery fee</span>
-                <span className="text-sm text-gray-900">{formatMoney(orderData.billing.deliveryFee)}</span>
-              </div>
-            )}
-            {Number(orderData.billing.platformFee) > 0 && (
-              <div className="flex items-center justify-between mb-3">
-                <span className="text-sm text-gray-600">Platform fee</span>
-                <span className="text-sm text-gray-900">{formatMoney(orderData.billing.platformFee)}</span>
-              </div>
-            )}
-            {Number(orderData.billing.discount) > 0 && (
-              <div className="flex items-center justify-between mb-3">
-                <span className="text-sm text-green-700">Discount</span>
-                <span className="text-sm text-green-700">{formatDiscount(orderData.billing.discount)}</span>
-              </div>
-            )}
-            {Number(orderData.billing.couponDiscount) > 0 && (
-              <div className="flex items-center justify-between mb-3">
-                <span className="text-sm text-green-700">Coupon discount</span>
-                <span className="text-sm text-green-700">{formatDiscount(orderData.billing.couponDiscount)}</span>
-              </div>
-            )}
-            {Number(orderData.billing.referralDiscount) > 0 && (
-              <div className="flex items-center justify-between mb-3">
-                <span className="text-sm text-green-700">Referral discount</span>
-                <span className="text-sm text-green-700">{formatDiscount(orderData.billing.referralDiscount)}</span>
-              </div>
-            )}
-            <div className="my-3"></div>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-semibold text-gray-900">Total bill</span>
-                <span className="px-2 py-0.5 bg-gray-200 text-gray-700 text-xs font-medium rounded">
-                  {orderData.billing.paymentStatus}
-                </span>
-              </div>
-              <span className="text-sm font-semibold text-gray-900">{formatMoney(orderData.billing.total)}</span>
-            </div>
-            {Number(orderData.billing.paidAmount) > 0 && (
-              <div className="flex items-center justify-between mt-2">
-                <span className="text-sm text-gray-600">Amount paid</span>
-                <span className="text-sm font-medium text-gray-900">{formatMoney(orderData.billing.paidAmount)}</span>
-              </div>
-            )}
-          </div>
+        <div className="bg-white rounded-lg p-4 flex items-center justify-between">
+          <span className="text-sm text-gray-600">Payment status</span>
+          <span className="px-2 py-0.5 bg-gray-200 text-gray-700 text-xs font-medium rounded">
+            {orderData.billing.paymentStatus}
+          </span>
         </div>
 
         <button

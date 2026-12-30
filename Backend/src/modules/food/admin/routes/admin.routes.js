@@ -14,6 +14,7 @@ import { upload } from '../../../../middleware/upload.js';
 import { requireSuperAdmin } from '../../../../core/auth/auth.middleware.js';
 
 import { listManagers, createManager, updateManager, deleteManager } from '../../../common/controllers/manager.controller.js';
+import { receiveVideo, listSupportVideosAdmin, createSupportVideo, deleteSupportVideo } from '../../../common/controllers/supportVideo.controller.js';
 const router = express.Router();
 
 
@@ -38,6 +39,11 @@ router.get('/managers', listManagers);
 router.post('/managers', createManager);
 router.put('/managers/:id', updateManager);
 router.delete('/managers/:id', deleteManager);
+
+// ----- Support Videos -----
+router.get('/support-videos', listSupportVideosAdmin);
+router.post('/support-videos', receiveVideo, createSupportVideo);
+router.delete('/support-videos/:id', deleteSupportVideo);
 
 // ----- Broadcast Notifications -----
 router.post('/notifications/broadcast', notificationBroadcastController.createBroadcastNotificationController);

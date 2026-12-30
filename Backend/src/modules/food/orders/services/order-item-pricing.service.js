@@ -80,6 +80,7 @@ async function priceQuickItem(item) {
         price,
         variantPrice: price,
         variantName: variant?.name,
+        variantSku: variant?.sku || '',
         sourceId: product.sellerId ? String(product.sellerId) : item.sourceId,
     };
 }

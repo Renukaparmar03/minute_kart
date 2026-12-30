@@ -837,7 +837,7 @@ export default function ExploreMore() {
       >
         {title}
       </motion.h2>
-      <div className="grid grid-cols-4 sm:grid-cols-5 md:grid-cols-6 gap-3">
+      <div className="grid grid-cols-3 gap-4">
         {items.map((item, index) => {
           const IconComponent = item.icon
           return (
@@ -863,7 +863,7 @@ export default function ExploreMore() {
                     navigate(item.route)
                   }
                 }}
-                className="w-full flex items-center justify-center p-3 bg-white rounded-lg shadow-sm border border-gray-200 hover:shadow-md transition-shadow duration-200 min-h-[64px]"
+                className="w-full flex items-center justify-center p-3 bg-white rounded-lg shadow-sm border border-gray-200 hover:shadow-md transition-shadow duration-200 min-h-[72px]"
               >
                 <div className="relative flex items-center justify-center">
                   {item.customIcon ? (
@@ -951,7 +951,7 @@ export default function ExploreMore() {
       </motion.div>
 
       {/* Main Content */}
-      <div className="px-4 py-4 max-w-3xl mx-auto">
+      <div className="px-4 py-4 max-w-md mx-auto">
         {/* Restaurant Information Card */}
         <motion.div
           initial={{ opacity: 0, y: 8 }}

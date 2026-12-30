@@ -214,16 +214,6 @@ const Orders = () => {
           image: item.image,
         })),
         total: resolveSellerReceivable(order),
-        pricing: {
-          subtotal: Number(order.pricing?.subtotal || 0),
-          commission: Number(order.pricing?.commission || 0),
-          total: Number(order.pricing?.total || 0),
-          receivable: resolveSellerReceivable(order),
-          deliveryFee: Number(order.pricing?.deliveryFee || 0),
-          handlingFee: Number(order.pricing?.handlingFee || 0),
-          platformFee: Number(order.pricing?.platformFee || 0),
-          gstAmount: Number(order.pricing?.gstAmount || order.pricing?.gst || 0),
-        },
         orderType: String(order.orderType || "quick").toLowerCase(),
         status: getLegacyStatusFromOrder(order),
         workflowStatus: order.workflowStatus,
@@ -1320,73 +1310,9 @@ const Orders = () => {
                             Order Summary
                           </h4>
                           <div className="space-y-2">
-                            <div className="flex justify-between text-xs">
-                              <span className="font-bold text-slate-600">
-                                Items subtotal
-                              </span>
-                              <span className="font-black text-slate-900">
-                                {formatMoney(selectedOrder.pricing?.subtotal)}
-                              </span>
-                            </div>
-                            <div className="flex justify-between text-xs">
-                              <span className="font-bold text-slate-600">
-                                Delivery fee
-                              </span>
-                              <span className="font-black text-slate-900">
-                                {formatMoney(selectedOrder.pricing?.deliveryFee)}
-                              </span>
-                            </div>
-                            <div className="flex justify-between text-xs">
-                              <span className="font-bold text-slate-600">
-                                Handling charge
-                              </span>
-                              <span className="font-black text-slate-900">
-                                {formatMoney(selectedOrder.pricing?.handlingFee)}
-                              </span>
-                            </div>
-                            <div className="flex justify-between text-xs">
-                              <span className="font-bold text-slate-600">
-                                Platform fee
-                              </span>
-                              <span className="font-black text-slate-900">
-                                {formatMoney(selectedOrder.pricing?.platformFee)}
-                              </span>
-                            </div>
-                            <div className="flex justify-between text-xs">
-                              <span className="font-bold text-slate-600">
-                                GST
-                              </span>
-                              <span className="font-black text-slate-900">
-                                {formatMoney(selectedOrder.pricing?.gstAmount)}
-                              </span>
-                            </div>
-                            <div className="h-px bg-primary/10 my-2" />
-                            <div className="flex justify-between text-xs">
-                              <span className="font-bold text-slate-900">
-                                Customer paid
-                              </span>
-                              <span className="font-black text-slate-900">
-                                {formatMoney(
-                                  (selectedOrder.pricing?.subtotal || 0) +
-                                  (selectedOrder.pricing?.deliveryFee || 0) +
-                                  (selectedOrder.pricing?.handlingFee || 0) +
-                                  (selectedOrder.pricing?.platformFee || 0) +
-                                  (selectedOrder.pricing?.gstAmount || 0)
-                                )}
-                              </span>
-                            </div>
-                            <div className="flex justify-between text-xs">
-                              <span className="font-bold text-slate-600">
-                                Commission
-                              </span>
-                              <span className="font-black text-rose-600">
-                                -{formatMoney(selectedOrder.pricing?.commission)}
-                              </span>
-                            </div>
-                            <div className="h-px bg-primary/10 my-2" />
                             <div className="flex justify-between text-sm">
                               <span className="font-black text-slate-900">
-                                Seller Receivable
+                                Your Earning
                               </span>
                               <span className="font-black text-primary">
                                 {formatMoney(selectedOrder.total)}

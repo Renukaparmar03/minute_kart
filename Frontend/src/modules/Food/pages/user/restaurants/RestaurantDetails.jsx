@@ -2052,7 +2052,7 @@ function RestaurantDetailsContent() {
       </div>
 
       {/* Main Content Card - "Same to Same" Redesign */}
-      <div className="bg-[#F8F9FA] dark:bg-[#0a0a0a] relative z-10 px-4 pt-4 min-h-[50vh]">
+      <div className="bg-[#F8F9FA] dark:bg-[#0a0a0a] relative z-10 px-2 sm:px-4 pt-4 min-h-[50vh]">
         <div className="max-w-7xl mx-auto space-y-4">
           {/* Info Card */}
           <div className="bg-white dark:bg-[#1a1a1a] rounded-[28px] shadow-[0_10px_40px_rgb(0,0,0,0.04)] border border-gray-100 dark:border-gray-800 p-4 space-y-2">
@@ -2202,7 +2202,7 @@ function RestaurantDetailsContent() {
         )}
           
           {/* Filter/Category Buttons */}
-          <div className="border-y border-gray-200 dark:border-gray-800 py-3 -mx-4 px-4 overflow-x-auto scrollbar-hide">
+          <div className="border-y border-gray-200 dark:border-gray-800 py-3 -mx-2 px-2 sm:-mx-4 sm:px-4 overflow-x-auto scrollbar-hide">
             <div className="max-w-7xl mx-auto flex items-center gap-2 w-max px-4">
               <div className="flex items-center gap-2 w-max">
                 <Button
@@ -2307,7 +2307,7 @@ function RestaurantDetailsContent() {
 
         {/* Menu Items Section */}
         {restaurant?.menuSections && Array.isArray(restaurant.menuSections) && restaurant.menuSections.length > 0 && (
-          <div className="max-w-7xl mx-auto px-1 sm:px-3 md:px-6 lg:px-10 xl:px-12 py-4 sm:py-8 md:py-10 lg:py-12 space-y-6 md:space-y-8 lg:space-y-10">
+          <div className="max-w-7xl mx-auto px-0 sm:px-3 md:px-6 lg:px-10 xl:px-12 py-4 sm:py-8 md:py-10 lg:py-12 space-y-6 md:space-y-8 lg:space-y-10">
             {filteredSections.length === 0 && hasActiveMenuFilters && (
               <div className="rounded-2xl border border-dashed border-gray-300 dark:border-gray-700 bg-white dark:bg-[#1a1a1a] px-5 py-8 text-center">
                 <p className="text-sm md:text-base font-medium text-gray-700 dark:text-gray-300">

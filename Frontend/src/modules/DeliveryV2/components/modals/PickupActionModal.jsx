@@ -1,7 +1,7 @@
 import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
-  ChefHat, MapPin, Phone, 
+  ChefHat, MapPin, Phone, MessageSquare,
   ChevronDown, ChevronUp, Package, 
   Navigation, CheckCircle2, Camera, Loader2, Image as ImageIcon,
   Store
@@ -395,9 +395,9 @@ export const PickupActionModal = ({
           {/* Delivery Instructions (User Note) */}
           {order?.note && (
             <div className="bg-orange-50 border border-orange-100 rounded-xl p-2 flex gap-2.5 items-center">
-              <ChefHat className="w-4 h-4 text-orange-500 shrink-0" />
+              <MessageSquare className="w-4 h-4 text-orange-500 shrink-0" />
               <div className="min-w-0 flex-1">
-                <span className="text-[9px] font-bold text-orange-600 uppercase tracking-wider mr-1.5">User Instructions:</span>
+                <span className="text-[9px] font-bold text-orange-600 uppercase tracking-wider mr-1.5">Delivery Instruction:</span>
                 <span className="text-xs font-bold text-gray-800">"{order.note}"</span>
               </div>
             </div>
