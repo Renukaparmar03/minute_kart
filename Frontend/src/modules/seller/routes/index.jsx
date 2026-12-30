@@ -15,6 +15,7 @@ import {
   HiOutlineMapPin,
 } from "react-icons/hi2";
 
+const ManagerDetails = React.lazy(() => import("../pages/ManagerDetails"));
 const Dashboard = React.lazy(() => import("../pages/Dashboard"));
 const ProductManagement = React.lazy(
   () => import("../pages/ProductManagement"),
@@ -92,6 +93,7 @@ const SellerWorkspace = () => (
       <Route path="withdrawals" element={<Withdrawals />} />
       <Route path="profile" element={<Profile />} />
       <Route path="explore" element={<Explore />} />
+      <Route path="manager-details" element={<ManagerDetails />} />
       <Route path="*" element={<Navigate to="/seller" replace />} />
     </Routes>
   </DashboardLayout>

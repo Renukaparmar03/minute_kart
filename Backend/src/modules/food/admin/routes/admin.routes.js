@@ -13,6 +13,7 @@ import { getAdminPageController, upsertAdminPageController } from '../controller
 import { upload } from '../../../../middleware/upload.js';
 import { requireSuperAdmin } from '../../../../core/auth/auth.middleware.js';
 
+import { listManagers, createManager, updateManager, deleteManager } from '../../../common/controllers/manager.controller.js';
 const router = express.Router();
 
 
@@ -31,6 +32,12 @@ router.post('/sub-admins', requireSuperAdmin, subAdminController.createSubAdmin)
 router.get('/sub-admins', requireSuperAdmin, subAdminController.getSubAdmins);
 router.put('/sub-admins/:id', requireSuperAdmin, subAdminController.updateSubAdmin);
 router.delete('/sub-admins/:id', requireSuperAdmin, subAdminController.deleteSubAdmin);
+
+// ----- Managers -----
+router.get('/managers', listManagers);
+router.post('/managers', createManager);
+router.put('/managers/:id', updateManager);
+router.delete('/managers/:id', deleteManager);
 
 // ----- Broadcast Notifications -----
 router.post('/notifications/broadcast', notificationBroadcastController.createBroadcastNotificationController);

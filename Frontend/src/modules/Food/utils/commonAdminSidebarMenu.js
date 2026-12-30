@@ -22,6 +22,12 @@ export const commonAdminSidebarMenu = [
         icon: "UserCog",
       },
       {
+        type: "link",
+        label: "Add Manager",
+        path: "/admin/global-settings/managers",
+        icon: "UserCog",
+      },
+      {
         type: "expandable",
         label: "Customization",
         icon: "Palette",

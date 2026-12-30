@@ -34,6 +34,7 @@ import {
 } from '../controllers/restaurantCategory.controller.js';
 import { getMenuController, updateMenuController, getPublicRestaurantMenuController } from '../controllers/restaurantMenu.controller.js';
 import { getPublicRestaurantAddonsController } from '../controllers/publicAddons.controller.js';
+import { listManagers } from '../../../common/controllers/manager.controller.js';
 import * as feedbackExperienceController from '../../admin/controllers/feedbackExperience.controller.js';
 import {
     getOutletTimingsByRestaurantIdController,
@@ -190,6 +191,9 @@ router.get('/addons', authMiddleware, requireRestaurant, listAddonsController);
 router.post('/addons', authMiddleware, requireRestaurant, createAddonController);
 router.patch('/addons/:id', authMiddleware, requireRestaurant, updateAddonController);
 router.delete('/addons/:id', authMiddleware, requireRestaurant, deleteAddonController);
+
+// Manager contact details added by admin
+router.get('/managers', authMiddleware, requireRestaurant, listManagers);
 
 // Orders (restaurant dashboard)
 router.get('/orders', authMiddleware, requireRestaurant, orderController.listOrdersRestaurantController);

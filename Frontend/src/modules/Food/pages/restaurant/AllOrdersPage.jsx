@@ -701,6 +701,17 @@ export default function AllOrdersPage() {
                 <p className="text-sm text-red-600">{order.reason}</p>
               </div>
             )}
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                navigate(`/restaurant/orders/${order.id}`)
+              }}
+              className="mt-3 w-full py-2 rounded-lg border border-gray-300 text-sm font-semibold text-gray-900 hover:bg-gray-50 transition-colors"
+            >
+              View details
+            </button>
             </motion.div>
             ))}
           </AnimatePresence>

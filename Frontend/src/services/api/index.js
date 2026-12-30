@@ -272,6 +272,14 @@ export const adminAPI = {
     return authService.logoutAll(token, fcmToken, "web");
   },
   // Sub-Admin Management
+  getManagers: () =>
+    apiClient.get("/food/admin/managers", { contextModule: "admin" }),
+  createManager: (body) =>
+    apiClient.post("/food/admin/managers", body, { contextModule: "admin" }),
+  updateManager: (id, body) =>
+    apiClient.put(`/food/admin/managers/${String(id)}`, body, { contextModule: "admin" }),
+  deleteManager: (id) =>
+    apiClient.delete(`/food/admin/managers/${String(id)}`, { contextModule: "admin" }),
   getSubAdmins: () =>
     apiClient.get("/food/admin/sub-admins", { contextModule: "admin" }),
   createSubAdmin: (body) =>
@@ -999,6 +1007,8 @@ export const getPublicSettings = () => apiClient.get("/common/settings/public");
 
 /** Restaurant API - OTP login via new backend; no email/password. */
 export const restaurantAPI = {
+  getManagers: () =>
+    apiClient.get("/food/restaurant/managers", { contextModule: "restaurant" }),
   sendOTP: (phone, _purpose = "login") => {
     if (!phone) return Promise.reject(new Error("Phone is required"));
     return authService.requestRestaurantOtp(phone);

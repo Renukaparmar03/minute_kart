@@ -217,6 +217,7 @@ export default function OrderDetails() {
               price: item.price,
               type: item.isVeg ? 'Veg' : 'Non-Veg'
             })) || [],
+            earning: order.restaurantEarning || null,
             billing: {
               itemSubtotal,
               taxes,
@@ -594,6 +595,68 @@ export default function OrderDetails() {
     
   }
 
+  // Prints the customer bill (never the restaurant's commission or earnings).
+  const handlePrintBill = () => {
+    if (!orderData) return
+    // App WebViews ignore window.print(), so download the PDF receipt there instead.
+    if (window.flutter_inappwebview || window.ReactNativeWebView) {
+      handlePrintReceipt()
+      return
+    }
+
+    const esc = (value) =>
+      String(value ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c])
+    const row = (label, value) => `<tr><td>${esc(label)}</td><td class="r">${esc(value)}</td></tr>`
+    const b = orderData.billing
+    const charges = [
+      row("Item subtotal", formatMoney(b.itemSubtotal)),
+      row("Taxes", formatMoney(b.taxes)),
+      b.packagingFee > 0 ? row("Packaging fee", formatMoney(b.packagingFee)) : "",
+      b.deliveryFee > 0 ? row("Delivery fee", formatMoney(b.deliveryFee)) : "",
+      b.platformFee > 0 ? row("Platform fee", formatMoney(b.platformFee)) : "",
+      b.discount > 0 ? row("Discount", formatDiscount(b.discount)) : "",
+      b.couponDiscount > 0 ? row("Coupon discount", formatDiscount(b.couponDiscount)) : "",
+      b.referralDiscount > 0 ? row("Referral discount", formatDiscount(b.referralDiscount)) : "",
+    ].join("")
+    const items = orderData.items
+      .map((item) => row(`${item.quantity} x ${item.name}`, formatMoney(Number(item.price || 0) * Number(item.quantity || 1))))
+      .join("")
+
+    const frame = document.createElement("iframe")
+    frame.style.cssText = "position:fixed;width:0;height:0;border:0"
+    document.body.appendChild(frame)
+    const doc = frame.contentWindow.document
+    doc.open()
+    doc.write(`<!DOCTYPE html><html><head><title>Bill ${esc(orderData.id)}</title><style>
+      @page { margin: 4mm; }
+      body { font-family: monospace; font-size: 12px; color: #000; max-width: 76mm; margin: 0 auto; }
+      h1 { font-size: 16px; margin: 0 0 4px; text-align: center; }
+      p { margin: 2px 0; }
+      table { width: 100%; border-collapse: collapse; }
+      td { padding: 2px 0; vertical-align: top; }
+      .r { text-align: right; white-space: nowrap; padding-left: 8px; }
+      .c { text-align: center; }
+      hr { border: 0; border-top: 1px dashed #000; margin: 6px 0; }
+      .t td { font-weight: bold; font-size: 14px; }
+    </style></head><body>
+      <h1>${esc(orderData.restaurant)}</h1><hr>
+      <p>Order: ${esc(orderData.id)}</p>
+      <p>Date: ${esc(orderData.date)}, ${esc(orderData.time)}</p>
+      <p>Customer: ${esc(orderData.customer.name)}</p>
+      <p>Address: ${esc(orderData.customer.location)}</p><hr>
+      <table>${items}</table><hr>
+      <table>${charges}</table><hr>
+      <table class="t">${row("Total", formatMoney(b.total))}</table>
+      <p>Payment: ${esc(b.paymentStatus)}</p><hr>
+      <p class="c">Thank you!</p>
+    </body></html>`)
+    doc.close()
+
+    frame.contentWindow.onafterprint = () => frame.remove()
+    frame.contentWindow.focus()
+    frame.contentWindow.print()
+  }
+
   const getStatusColor = (status) => {
     switch (status) {
       case "REJECTED":
@@ -844,9 +907,44 @@ export default function OrderDetails() {
           </div>
         )}
 
+        {/* Restaurant Earnings Section */}
+        {orderData.earning && (
+          <div>
+            <h2 className="text-base font-bold text-gray-900 mb-3">Your earnings</h2>
+            <div className="bg-white rounded-lg p-4">
+              {orderData.status.startsWith("CANCELLED") || orderData.status === "REJECTED" ? (
+                <p className="text-sm text-gray-600">This order was cancelled, so there are no earnings for it.</p>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between mb-3">
+                    <span className="text-sm text-gray-600">Item subtotal</span>
+                    <span className="text-sm text-gray-900">{formatMoney(orderData.earning.itemSubtotal)}</span>
+                  </div>
+                  {orderData.earning.packagingFee > 0 && (
+                    <div className="flex items-center justify-between mb-3">
+                      <span className="text-sm text-gray-600">Packaging fee</span>
+                      <span className="text-sm text-gray-900">{formatMoney(orderData.earning.packagingFee)}</span>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between mb-3">
+                    <span className="text-sm text-red-600">Platform commission</span>
+                    <span className="text-sm text-red-600">{formatDiscount(orderData.earning.commission)}</span>
+                  </div>
+                  <div className="flex items-center justify-between border-t border-gray-200 pt-3">
+                    <span className="text-sm font-semibold text-gray-900">
+                      {orderData.status === "DELIVERED" ? "You received" : "You will receive"}
+                    </span>
+                    <span className="text-base font-bold text-green-700">{formatMoney(orderData.earning.amount)}</span>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Bill Details Section */}
         <div>
-          <h2 className="text-base font-bold text-gray-900 mb-3">Bill details</h2>
+          <h2 className="text-base font-bold text-gray-900 mb-3">Customer bill</h2>
           
           <div className="bg-white  rounded-lg p-4">
             <div className="flex items-center justify-between mb-3">
@@ -911,6 +1009,16 @@ export default function OrderDetails() {
             )}
           </div>
         </div>
+
+        <button
+          type="button"
+          onClick={handlePrintBill}
+          disabled={isGeneratingPDF}
+          className="w-full flex items-center justify-center gap-2 bg-gray-900 text-white font-semibold py-3 rounded-lg hover:bg-black transition-colors disabled:opacity-50"
+        >
+          <Printer className="w-5 h-5" />
+          Print bill
+        </button>
 
         {/* Order Timeline Section */}
         <div>

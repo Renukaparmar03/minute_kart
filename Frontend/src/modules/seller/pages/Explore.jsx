@@ -11,6 +11,7 @@ import {
   HiOutlineChartBarSquare,
   HiOutlineCreditCard,
   HiOutlineMapPin,
+  HiOutlineUserCircle,
 } from "react-icons/hi2";
 
 const navItems = [
@@ -41,6 +42,7 @@ const navItems = [
     icon: HiOutlineCurrencyDollar,
   },
   { label: "Profile", path: "/seller/profile", icon: HiOutlineUser },
+  { label: "Manager details", path: "/seller/manager-details", icon: HiOutlineUserCircle },
 ];
 
 const Explore = () => {

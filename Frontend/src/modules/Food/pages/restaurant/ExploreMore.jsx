@@ -781,6 +781,7 @@ export default function ExploreMore() {
   const helpItems = [
     { id: 1, label: "Support", icon: LifeBuoy, route: "/restaurant/help-centre/support" },
     { id: 2, label: "Share your feedback", icon: Edit, route: "/restaurant/Share-Feedback" },
+    { id: 3, label: "Manager details", icon: UserRound, route: "/restaurant/manager-details" },
   ]
 
   const accountingItems = [
@@ -826,17 +827,17 @@ export default function ExploreMore() {
         delay,
         ease: [0.25, 0.1, 0.25, 1]
       }}
-      className="mb-8"
+      className="mb-5"
     >
       <motion.h2
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         transition={{ duration: 0.2, delay: delay + 0.05 }}
-        className="text-base font-bold text-gray-900 mb-4"
+        className="text-sm font-bold text-gray-900 mb-3"
       >
         {title}
       </motion.h2>
-      <div className="grid grid-cols-3 gap-4">
+      <div className="grid grid-cols-4 sm:grid-cols-5 md:grid-cols-6 gap-3">
         {items.map((item, index) => {
           const IconComponent = item.icon
           return (
@@ -862,15 +863,15 @@ export default function ExploreMore() {
                     navigate(item.route)
                   }
                 }}
-                className="w-full flex items-center justify-center p-6 bg-white rounded-lg shadow-md border-2 border-gray-200 hover:shadow-md transition-shadow duration-200 min-h-[110px]"
+                className="w-full flex items-center justify-center p-3 bg-white rounded-lg shadow-sm border border-gray-200 hover:shadow-md transition-shadow duration-200 min-h-[64px]"
               >
                 <div className="relative flex items-center justify-center">
                   {item.customIcon ? (
-                    <div className="w-12 h-12 flex items-center justify-center">
+                    <div className="w-8 h-8 flex items-center justify-center">
                       <span className="text-lg font-bold text-gray-900">hp</span>
                     </div>
                   ) : (
-                    <IconComponent className="w-8 h-8 text-gray-900" strokeWidth={1.5} />
+                    <IconComponent className="w-6 h-6 text-gray-900" strokeWidth={1.5} />
                   )}
                   {item.badge && (
                     <motion.span
@@ -884,7 +885,7 @@ export default function ExploreMore() {
                   )}
                 </div>
               </motion.button>
-              <span className="text-sm text-gray-700 text-center leading-tight font-normal mt-3">
+              <span className="text-xs text-gray-700 text-center leading-tight font-normal mt-2">
                 {item.label}
               </span>
             </motion.div>
@@ -950,7 +951,7 @@ export default function ExploreMore() {
       </motion.div>
 
       {/* Main Content */}
-      <div className="px-4 py-6">
+      <div className="px-4 py-4 max-w-3xl mx-auto">
         {/* Restaurant Information Card */}
         <motion.div
           initial={{ opacity: 0, y: 8 }}
@@ -994,7 +995,7 @@ export default function ExploreMore() {
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
                   transition={{ delay: 0.25 + (index * 0.05), duration: 0.2 }}
-                  className="border-t border-gray-200 my-6"
+                  className="border-t border-gray-200 my-4"
                 />
               )}
             </div>

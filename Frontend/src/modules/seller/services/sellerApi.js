@@ -20,6 +20,7 @@ const normalizeResponse = (response) => {
 const call = (request) => request.then(normalizeResponse);
 
 export const sellerApi = {
+  getManagers: () => call(axiosInstance.get("/seller/managers")),
   saveFcmToken: (token, platform = "web") => {
     if (!token) return Promise.reject(new Error("FCM token is required"));
     const path = platform === "mobile" ? "/fcm-tokens/mobile/save" : "/fcm-tokens/save";

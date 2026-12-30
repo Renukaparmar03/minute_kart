@@ -2663,6 +2663,20 @@ export async function listOrdersUser(userId, query) {
   });
 }
 
+/** What the restaurant receives for an order. The transaction ledger wins; older orders fall back to order pricing. */
+async function buildRestaurantEarning(order) {
+  const tx = await FoodTransaction.findOne({ orderId: order._id })
+    .select("amounts pricing")
+    .lean();
+  const itemSubtotal = Number(tx?.pricing?.subtotal ?? order.pricing?.subtotal ?? 0) || 0;
+  const packagingFee = Number(tx?.pricing?.packagingFee ?? order.pricing?.packagingFee ?? 0) || 0;
+  const commission =
+    Number(tx?.amounts?.restaurantCommission ?? order.pricing?.restaurantCommission ?? 0) || 0;
+  const amount =
+    Number(tx?.amounts?.restaurantShare ?? Math.max(0, itemSubtotal + packagingFee - commission)) || 0;
+  return { itemSubtotal, packagingFee, commission, amount };
+}
+
 export async function getOrderById(
   orderId,
   { userId, restaurantId, deliveryPartnerId, admin } = {},
@@ -2711,7 +2725,9 @@ export async function getOrderById(
         assignedDispatchLeg: getAssignedDispatchLeg(order, deliveryPartnerId),
       });
     }
-    return sanitizeOrderForExternal(order);
+    const out = sanitizeOrderForExternal(order);
+    out.restaurantEarning = await buildRestaurantEarning(order);
+    return out;
   }
 
   if (userId) {

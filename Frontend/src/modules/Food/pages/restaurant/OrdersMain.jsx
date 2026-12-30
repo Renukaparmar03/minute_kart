@@ -121,6 +121,22 @@ const transformOrderForList = (order) => ({
   sortTimestamp: new Date(getAllOrdersTimestamp(order)).getTime(),
 });
 
+// Opens the full order page (amounts received, items, print bill)
+function ViewDetailsButton({ orderKey }) {
+  const navigate = useNavigate();
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        navigate(`/restaurant/orders/${orderKey}`);
+      }}
+      className="mt-3 w-full py-2 rounded-xl border border-gray-300 text-xs font-semibold text-gray-900 hover:bg-gray-50 transition-colors">
+      View details
+    </button>
+  );
+}
+
 // Completed Orders List Component
 function CompletedOrders({ onSelectOrder, refreshToken = 0 , searchTerm = "" }) {
   const [orders, setOrders] = useState([]);
@@ -322,6 +338,7 @@ function CompletedOrders({ onSelectOrder, refreshToken = 0 , searchTerm = "" }) 
                     </div>
                   </div>
                 </button>
+                <ViewDetailsButton orderKey={order.mongoId || order.orderId} />
               </div>
             );
           })}
@@ -558,6 +575,7 @@ function CancelledOrders({ onSelectOrder, refreshToken = 0 , searchTerm = "" }) 
                     </div>
                   </div>
                 </button>
+                <ViewDetailsButton orderKey={order.mongoId || order.orderId} />
               </div>
             );
           })}
@@ -2303,6 +2321,7 @@ function OrderCard({
           </div>
         </div>
       </div>
+      <ViewDetailsButton orderKey={mongoId || orderId} />
     </div>
   );
 }

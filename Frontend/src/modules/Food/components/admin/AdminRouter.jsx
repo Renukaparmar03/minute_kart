@@ -7,6 +7,7 @@ import Loader from "@food/components/Loader";
 const AdminHome = lazy(() => import("@food/pages/admin/AdminHome"));
 const PointOfSale = lazy(() => import("@food/pages/admin/PointOfSale"));
 const AdminProfile = lazy(() => import("@/modules/common/admin/pages/AdminProfile"));
+const ManagersPage = lazy(() => import("@/modules/common/admin/pages/ManagersPage"));
 const AdminSettings = lazy(() => import("@food/pages/admin/AdminSettings"));
 const NewRefundRequests = lazy(() => import("@food/pages/admin/refunds/NewRefundRequests"));
 const FoodApproval = lazy(() => import("@food/pages/admin/restaurant/FoodApproval"));
@@ -200,6 +201,7 @@ export default function AdminRouter() {
             <Route path="admin" element={<AdminProfile />} />
             <Route path="modules" element={<ModuleManagement />} />
             <Route path="sub-admins" element={<SubAdminPage />} />
+            <Route path="managers" element={<ManagersPage />} />
           </Route>
 
           {/* FOOD ADMIN - All food related routes nested here */}
