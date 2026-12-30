@@ -5,9 +5,19 @@ import { deliveryAPI } from "@food/api"
 import { toast } from "sonner"
 import { isFlutterBridgeAvailable, openCamera } from "@food/utils/imageUploadUtils"
 import useDeliveryBackNavigation from "../../hooks/useDeliveryBackNavigation"
+import LiveSelfieCamera from "../../components/LiveSelfieCamera"
+import { isUnregisteredVehicle } from "../../utils/vehicleTypes"
 const debugLog = (...args) => {}
 const debugWarn = (...args) => {}
 const debugError = (...args) => {}
+
+const DOCUMENT_LABELS = {
+  profilePhoto: "Live selfie",
+  aadharPhoto: "Aadhar front",
+  aadharBackPhoto: "Aadhar back",
+  panPhoto: "PAN card",
+  drivingLicensePhoto: "Driving license"
+}
 
 const DB_NAME = "DeliverySignupDB"
 const STORE_NAME = "documents"
@@ -136,6 +146,7 @@ const clearDB = async () => {
 const createEmptyUploadedDocs = () => ({
   profilePhoto: null,
   aadharPhoto: null,
+  aadharBackPhoto: null,
   panPhoto: null,
   drivingLicensePhoto: null
 })
@@ -161,6 +172,7 @@ const sanitizeUploadedDocValue = (value) => {
 const sanitizeUploadedDocs = (docs) => ({
   profilePhoto: sanitizeUploadedDocValue(docs?.profilePhoto),
   aadharPhoto: sanitizeUploadedDocValue(docs?.aadharPhoto),
+  aadharBackPhoto: sanitizeUploadedDocValue(docs?.aadharBackPhoto),
   panPhoto: sanitizeUploadedDocValue(docs?.panPhoto),
   drivingLicensePhoto: sanitizeUploadedDocValue(docs?.drivingLicensePhoto)
 })
@@ -215,12 +227,14 @@ export default function SignupStep2() {
   const fileInputRefs = useRef({
     profilePhoto: null,
     aadharPhoto: null,
+    aadharBackPhoto: null,
     panPhoto: null,
     drivingLicensePhoto: null
   })
   const [documents, setDocuments] = useState({
     profilePhoto: null,
     aadharPhoto: null,
+    aadharBackPhoto: null,
     panPhoto: null,
     drivingLicensePhoto: null
   })
@@ -236,6 +250,15 @@ export default function SignupStep2() {
     return createEmptyUploadedDocs()
   })
   const [activePicker, setActivePicker] = useState(null) // { docType: string, title: string, ref: any }
+  const [showSelfieCamera, setShowSelfieCamera] = useState(false)
+  const [needsLicense] = useState(() => {
+    try {
+      const details = JSON.parse(sessionStorage.getItem("deliverySignupDetails") || "{}")
+      return !isUnregisteredVehicle(details.vehicleType)
+    } catch {
+      return true
+    }
+  })
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [uploading, setUploading] = useState({})
   const [restoring, setRestoring] = useState({})
@@ -246,7 +269,7 @@ export default function SignupStep2() {
     document.body.scrollTop = 0
 
     const loadSavedFiles = async () => {
-      const docTypes = ["profilePhoto", "aadharPhoto", "panPhoto", "drivingLicensePhoto"]
+      const docTypes = Object.keys(DOCUMENT_LABELS)
       const restored = {}
       let hasRestored = false
 
@@ -320,15 +343,22 @@ export default function SignupStep2() {
     }
 
     let finalFile = file;
-    try {
-      const { compressImage } = await import('@/shared/utils/imageCompression');
-      finalFile = await compressImage(file, { 
-        maxSizeMB: 0.5, 
-        maxWidthOrHeight: 1200,
-        fileType: 'image/webp'
-      });
-    } catch (e) {
-      console.warn("Failed to compress image", e);
+    // Camera photos arrive already compressed; compressing them twice only adds delay.
+    const isAlreadyCompressed = file.type === "image/webp" && file.size <= 0.5 * 1024 * 1024
+    if (!isAlreadyCompressed) {
+      setUploading((prev) => ({ ...prev, [docType]: true }))
+      try {
+        const { compressImage } = await import('@/shared/utils/imageCompression');
+        finalFile = await compressImage(file, { 
+          maxSizeMB: 0.5, 
+          maxWidthOrHeight: 1200,
+          fileType: 'image/webp'
+        });
+      } catch (e) {
+        console.warn("Failed to compress image", e);
+      } finally {
+        setUploading((prev) => ({ ...prev, [docType]: false }))
+      }
     }
 
     if (finalFile.size > 5 * 1024 * 1024) {
@@ -345,7 +375,7 @@ export default function SignupStep2() {
     })
     setUploadedDocs((prev) => ({ ...prev, [docType]: { file: true } }))
     await saveFileToDB(docType, finalFile)
-    toast.success(`${docType.replace(/([A-Z])/g, " $1").trim()} selected`)
+    toast.success(`${DOCUMENT_LABELS[docType]} selected`)
   }
 
   const handleTakeCameraPhoto = (docType, label) => {
@@ -353,6 +383,24 @@ export default function SignupStep2() {
       onSelectFile: (file) => handleFileSelect(docType, file),
       fileNamePrefix: `signup-${docType}`
     })
+  }
+
+  const openSelfieFallback = () => {
+    setShowSelfieCamera(false)
+    openCamera({
+      onSelectFile: (file) => handleFileSelect("profilePhoto", file),
+      fileNamePrefix: "signup-selfie",
+      facing: "user"
+    })
+  }
+
+  const handleTakeSelfie = () => {
+    // The mobile app opens the phone's own camera; browsers show the live preview.
+    if (isFlutterBridgeAvailable() || !navigator.mediaDevices?.getUserMedia) {
+      openSelfieFallback()
+      return
+    }
+    setShowSelfieCamera(true)
   }
 
   const handlePickFromGallery = (docType) => {
@@ -379,13 +427,10 @@ export default function SignupStep2() {
 
     const hasProfilePhoto = hasDocumentValue(documents.profilePhoto, uploadedDocs.profilePhoto)
     const hasAadharPhoto = hasDocumentValue(documents.aadharPhoto, uploadedDocs.aadharPhoto)
+    const hasAadharBackPhoto = hasDocumentValue(documents.aadharBackPhoto, uploadedDocs.aadharBackPhoto)
     const hasPanPhoto = hasDocumentValue(documents.panPhoto, uploadedDocs.panPhoto)
-    const hasDrivingLicensePhoto = hasDocumentValue(
-      documents.drivingLicensePhoto,
-      uploadedDocs.drivingLicensePhoto
-    )
 
-    if (!hasProfilePhoto || !hasAadharPhoto || !hasPanPhoto) {
+    if (!hasProfilePhoto || !hasAadharPhoto || !hasAadharBackPhoto || !hasPanPhoto) {
       toast.error("Please upload all required documents")
       return
     }
@@ -430,10 +475,13 @@ export default function SignupStep2() {
     if (documents.aadharPhoto instanceof File || documents.aadharPhoto instanceof Blob) {
       formData.append("aadharPhoto", documents.aadharPhoto)
     }
+    if (documents.aadharBackPhoto instanceof File || documents.aadharBackPhoto instanceof Blob) {
+      formData.append("aadharBackPhoto", documents.aadharBackPhoto)
+    }
     if (documents.panPhoto instanceof File || documents.panPhoto instanceof Blob) {
       formData.append("panPhoto", documents.panPhoto)
     }
-    if (documents.drivingLicensePhoto instanceof File || documents.drivingLicensePhoto instanceof Blob) {
+    if (needsLicense && (documents.drivingLicensePhoto instanceof File || documents.drivingLicensePhoto instanceof Blob)) {
       formData.append("drivingLicensePhoto", documents.drivingLicensePhoto)
     }
 
@@ -519,6 +567,7 @@ export default function SignupStep2() {
   }
 
   const DocumentUpload = ({ docType, label, required = true }) => {
+    const isSelfie = docType === "profilePhoto"
     const uploaded = uploadedDocs[docType]
     const isUploading = uploading[docType] || restoring[docType]
     const hasUploadedDocument = hasDocumentValue(documents[docType], uploaded)
@@ -559,13 +608,24 @@ export default function SignupStep2() {
               ) : (
                 <>
                   <Upload className="w-8 h-8 text-gray-400 mb-2" />
-                  <p className="text-sm text-gray-500 mb-1">Upload document</p>
-                  <p className="text-xs text-gray-400">PNG, JPG up to 5MB</p>
+                  <p className="text-sm text-gray-500 mb-1">{isSelfie ? "Take a live selfie" : "Upload document"}</p>
+                  <p className="text-xs text-gray-400">{isSelfie ? "Keep your face clearly visible" : "PNG, JPG up to 5MB"}</p>
                 </>
               )}
             </div>
 
-            {!isUploading && (
+            {!isUploading && isSelfie && (
+              <button
+                type="button"
+                onClick={handleTakeSelfie}
+                className="w-full flex items-center justify-center gap-2 px-3 py-2.5 mb-4 rounded-xl bg-[#86bf24] text-white text-xs font-bold hover:bg-[#73a61d] transition-all active:scale-95"
+              >
+                <Camera className="w-4 h-4" />
+                <span>Take Live Selfie</span>
+              </button>
+            )}
+
+            {!isUploading && !isSelfie && (
               <div className="w-full grid grid-cols-2 gap-2 pb-4">
                 <button
                   type="button"
@@ -614,7 +674,7 @@ export default function SignupStep2() {
   return (
     <div className="min-h-screen bg-gray-100">
       {/* Header */}
-      <div className="bg-white px-4 py-3 flex items-center gap-4 border-b border-gray-200">
+      <div className="bg-white px-4 pb-3 safe-top-padding flex items-center gap-4 border-b border-gray-200">
         <button
           onClick={goBack}
           className="p-2 hover:bg-gray-100 rounded-full transition-colors"
@@ -632,10 +692,12 @@ export default function SignupStep2() {
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <DocumentUpload docType="profilePhoto" label="Profile Photo" required={true} />
-          <DocumentUpload docType="aadharPhoto" label="Aadhar Card Photo" required={true} />
-          <DocumentUpload docType="panPhoto" label="PAN Card Photo" required={true} />
-          <DocumentUpload docType="drivingLicensePhoto" label="Driving License Photo (Optional)" required={false} />
+          {DocumentUpload({ docType: "profilePhoto", label: "Live Selfie Photo" })}
+          {DocumentUpload({ docType: "aadharPhoto", label: "Aadhar Card Photo (Front)" })}
+          {DocumentUpload({ docType: "aadharBackPhoto", label: "Aadhar Card Photo (Back)" })}
+          {DocumentUpload({ docType: "panPhoto", label: "PAN Card Photo" })}
+          {needsLicense &&
+            DocumentUpload({ docType: "drivingLicensePhoto", label: "Driving License Photo (Optional)", required: false })}
 
           {/* Submit Button */}
           <button
@@ -644,11 +706,13 @@ export default function SignupStep2() {
               isSubmitting ||
               !hasDocumentValue(documents.profilePhoto, uploadedDocs.profilePhoto) ||
               !hasDocumentValue(documents.aadharPhoto, uploadedDocs.aadharPhoto) ||
+              !hasDocumentValue(documents.aadharBackPhoto, uploadedDocs.aadharBackPhoto) ||
               !hasDocumentValue(documents.panPhoto, uploadedDocs.panPhoto)
             }
             className={`w-full py-4 rounded-lg font-bold text-white text-base transition-colors mt-6 ${isSubmitting ||
               !hasDocumentValue(documents.profilePhoto, uploadedDocs.profilePhoto) ||
               !hasDocumentValue(documents.aadharPhoto, uploadedDocs.aadharPhoto) ||
+              !hasDocumentValue(documents.aadharBackPhoto, uploadedDocs.aadharBackPhoto) ||
               !hasDocumentValue(documents.panPhoto, uploadedDocs.panPhoto)
               ? "bg-gray-400 cursor-not-allowed"
               : "bg-[#86bf24] hover:bg-[#73a61d]"
@@ -659,6 +723,16 @@ export default function SignupStep2() {
         </form>
       </div>
 
+      {showSelfieCamera && (
+        <LiveSelfieCamera
+          onCapture={(file) => {
+            setShowSelfieCamera(false)
+            handleFileSelect("profilePhoto", file)
+          }}
+          onClose={() => setShowSelfieCamera(false)}
+          onUnavailable={openSelfieFallback}
+        />
+      )}
     </div>
   )
 }

@@ -182,7 +182,7 @@ export const PickupActionModal = ({
     : order?.restaurantAddress || order?.restaurant_address || order?.restaurantLocation?.address || 'Address not available';
   const restaurantPhone = isQuickOrder
     ? order?.storePhone || order?.sellerPhone || order?.seller?.phone || ''
-    : order?.restaurantPhone || order?.restaurant_phone || order?.restaurantId?.phone || '';
+    : order?.restaurantPhone || order?.restaurant_phone || order?.restaurantId?.phone || order?.restaurantId?.ownerPhone || '';
   const items = order.items || [];
   const pickupStops = pickupPoints.length
     ? pickupPoints

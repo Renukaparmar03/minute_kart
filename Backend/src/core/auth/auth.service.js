@@ -471,6 +471,36 @@ const normalizePhoneForDelivery = (phone) => {
   return digits.slice(-10) || null;
 };
 
+const startExclusiveDeliverySession = async (partnerId, sessionId, fcmToken, platform) => {
+  const isMobile = platform === "mobile";
+  await FoodDeliveryPartner.updateOne(
+    { _id: partnerId },
+    {
+      $set: {
+        activeSessionId: sessionId,
+        // Drop old devices' push tokens so only this device gets order alerts.
+        fcmTokens: fcmToken && !isMobile ? [fcmToken] : [],
+        fcmTokenMobile: fcmToken && isMobile ? [fcmToken] : [],
+      },
+    },
+  );
+  await FoodRefreshToken.deleteMany({ userId: partnerId });
+
+  try {
+    const { getIO, rooms } = await import("../../config/socket.js");
+    const io = getIO();
+    if (io) {
+      const room = rooms.delivery(partnerId);
+      io.to(room).emit("session_replaced", {
+        message: "Your account was logged in on another device.",
+      });
+      io.in(room).disconnectSockets(true);
+    }
+  } catch (err) {
+    logger.warn(`Delivery session replace emit failed: ${err?.message || err}`);
+  }
+};
+
 export const verifyDeliveryOtpAndLogin = async (phone, otp, fcmToken, platform) => {
   const result = await verifyOtp(phone, otp);
   if (!result.valid) {
@@ -536,9 +566,14 @@ export const verifyDeliveryOtpAndLogin = async (phone, otp, fcmToken, platform) 
     };
   }
 
+  // One number = one device: this login replaces every earlier session.
+  const sessionId = crypto.randomUUID();
+  await startExclusiveDeliverySession(deliveryPartner._id, sessionId, fcmToken, platform);
+
   const payload = {
     userId: deliveryPartner._id.toString(),
     role: ROLES.DELIVERY_PARTNER,
+    sid: sessionId,
   };
   const accessToken = signAccessToken(payload);
   const refreshToken = signRefreshToken(payload);
@@ -735,10 +770,11 @@ export const getProfile = async (userId, role) => {
           : null,
         documents: {
           aadhar:
-            partner.aadharPhoto || partner.aadharNumber
+            partner.aadharPhoto || partner.aadharBackPhoto || partner.aadharNumber
               ? {
                   number: partner.aadharNumber || null,
                   document: partner.aadharPhoto || null,
+                  documentBack: partner.aadharBackPhoto || null,
                 }
               : null,
           pan:
@@ -1115,11 +1151,17 @@ export const refreshAccessToken = async (token) => {
     if (!a || a.isActive === false) {
       throw new AuthError("Admin account is deactivated");
     }
+  } else if (payload?.role === ROLES.DELIVERY_PARTNER) {
+    const p = await FoodDeliveryPartner.findById(payload.userId).select("+activeSessionId").lean();
+    if (!p || (p.activeSessionId && p.activeSessionId !== payload.sid)) {
+      throw new AuthError("Logged in on another device");
+    }
   }
 
   const newAccessToken = signAccessToken({
     userId: payload.userId,
     role: payload.role,
+    ...(payload.sid ? { sid: payload.sid } : {}),
   });
 
   return { accessToken: newAccessToken, refreshToken: token };

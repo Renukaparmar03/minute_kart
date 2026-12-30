@@ -6,6 +6,7 @@ import {
   Info, AlertCircle, Copy, Check, MapPin, Truck, FileText,
   Bike, Car, Image as ImageIcon
 } from "lucide-react"
+import { VEHICLE_TYPES, isUnregisteredVehicle, normalizeVehicleType } from "../../utils/vehicleTypes"
 import BottomPopup from "@delivery/components/BottomPopup"
 import { toast } from "sonner"
 import { openCamera, isFlutterBridgeAvailable } from "@food/utils/imageUploadUtils"
@@ -98,7 +99,7 @@ export const ProfileDetailsV2 = () => {
           setVehicleNumber(vNum)
           setVehicleBrand(vBrand)
           setVehicleType(vType)
-          setVehicleInput({ number: vNum, brand: vBrand, type: vType })
+          setVehicleInput({ number: vNum, brand: vBrand, type: normalizeVehicleType(vType) })
           // Set bank details
           setBankDetails({
             accountHolderName: profileData?.documents?.bankDetails?.accountHolderName || "",
@@ -613,14 +614,16 @@ export const ProfileDetailsV2 = () => {
                             onChange={(e) => setVehicleInput({...vehicleInput, type: e.target.value})} 
                             className="w-full bg-transparent text-lg font-black text-black outline-none border-b-2 border-transparent focus:border-orange-500 cursor-pointer"
                         >
-                            <option value="bike">Bike</option>
-                            <option value="scooter">Scooter</option>
-                            <option value="bicycle">Bicycle</option>
-                            <option value="car">Car</option>
+                            {VEHICLE_TYPES.map(({ value, label }) => (
+                              <option key={value} value={value}>{label}</option>
+                            ))}
+                            {vehicleInput.type === "car" && <option value="car">Car</option>}
                         </select>
                     </div>
                 </div>
 
+                {!isUnregisteredVehicle(vehicleInput.type) && (
+                <>
                 <div className="h-px bg-gray-200 w-full" />
 
                 {/* Name/Brand Input */}
@@ -654,21 +657,24 @@ export const ProfileDetailsV2 = () => {
                         />
                     </div>
                 </div>
+                </>
+                )}
             </div>
 
             <button 
                onClick={async () => {
-                 const num = vehicleInput.number.trim();
-                 const brand = vehicleInput.brand.trim();
                  const type = vehicleInput.type;
+                 const needsVehicleDetails = !isUnregisteredVehicle(type);
+                 const num = needsVehicleDetails ? vehicleInput.number.trim() : "";
+                 const brand = needsVehicleDetails ? vehicleInput.brand.trim() : "";
 
-                 if (!num) return toast.error("Vehicle number is required");
-                 if (!brand) return toast.error("Vehicle brand is required");
+                 if (needsVehicleDetails && !num) return toast.error("Vehicle number is required");
+                 if (needsVehicleDetails && !brand) return toast.error("Vehicle brand is required");
 
                  // Improved validation for Indian vehicle numbers
                  // Accept common formats like MH12AB1234 or MH12A1234
                  const numRegex = /^[A-Z]{2}[0-9]{1,2}[A-Z]{0,2}[0-9]{4}$/i;
-                 if (!numRegex.test(num.replace(/\s+/g, ""))) {
+                 if (needsVehicleDetails && !numRegex.test(num.replace(/\s+/g, ""))) {
                     return toast.error("Please enter a valid vehicle number (e.g. MH12AB1234)");
                  }
 

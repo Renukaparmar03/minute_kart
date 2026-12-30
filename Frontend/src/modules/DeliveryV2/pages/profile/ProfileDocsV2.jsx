@@ -65,7 +65,8 @@ export const ProfileDocsV2 = () => {
   if (loading) return <div className="min-h-screen flex items-center justify-center bg-gray-50"><Loader2 className="w-8 h-8 animate-spin text-orange-500" /></div>;
 
   const docs = [
-    { label: "Aadhar Card", field: "aadharPhoto", data: profile?.documents?.aadhar },
+    { label: "Aadhar Card (Front)", field: "aadharPhoto", data: profile?.documents?.aadhar },
+    { label: "Aadhar Card (Back)", field: "aadharBackPhoto", data: { document: profile?.documents?.aadhar?.documentBack } },
     { label: "PAN Card", field: "panPhoto", data: profile?.documents?.pan },
     { label: "Driving License", field: "drivingLicensePhoto", data: profile?.documents?.drivingLicense }
   ];

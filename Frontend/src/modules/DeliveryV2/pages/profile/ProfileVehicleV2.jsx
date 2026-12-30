@@ -3,6 +3,7 @@ import { ArrowLeft, Edit2, Loader2, Save, Bike, ShieldCheck, FileText, CheckCirc
 import { deliveryAPI } from '@food/api';
 import { toast } from 'sonner';
 import useDeliveryBackNavigation from '../../hooks/useDeliveryBackNavigation';
+import { VEHICLE_TYPES, getVehicleTypeLabel, isUnregisteredVehicle, normalizeVehicleType } from '../../utils/vehicleTypes';
 
 /**
  * ProfileVehicleV2 - Vehicle Details & Assets Management.
@@ -14,11 +15,13 @@ export const ProfileVehicleV2 = () => {
   const [isSaving, setIsSaving] = useState(false);
 
   const [vehicle, setVehicle] = useState({
-    type: "Scooter",
+    type: "scooter",
     brand: "",
     number: "",
     rcNumber: ""
   });
+
+  const needsVehicleDetails = !isUnregisteredVehicle(vehicle.type);
 
   const fetchProfile = async () => {
     try {
@@ -28,7 +31,7 @@ export const ProfileVehicleV2 = () => {
         const profile = response.data.data.profile || response.data.data || {};
         const v = profile.vehicle || {};
         setVehicle({
-          type: v.type || profile.vehicleType || "Scooter",
+          type: normalizeVehicleType(v.type || profile.vehicleType || "scooter"),
           brand: v.brand || profile.vehicleBrand || "",
           number: v.number || profile.vehicleNumber || "",
           rcNumber: v.rcNumber || profile.rcNumber || ""
@@ -46,21 +49,23 @@ export const ProfileVehicleV2 = () => {
   }, []);
 
   const handleSave = async () => {
-    if (!vehicle.number) {
+    if (needsVehicleDetails && !vehicle.number) {
       return toast.error("Vehicle Registration Number is required");
     }
 
     setIsSaving(true);
     try {
+      const number = needsVehicleDetails ? vehicle.number.toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
+      const brand = needsVehicleDetails ? vehicle.brand : '';
       const payload = {
         vehicle: {
           type: vehicle.type,
-          brand: vehicle.brand,
-          number: vehicle.number.toUpperCase().replace(/[^A-Z0-9]/g, ''),
+          brand,
+          number,
           rcNumber: vehicle.rcNumber.toUpperCase()
         },
-        vehicleNumber: vehicle.number.toUpperCase().replace(/[^A-Z0-9]/g, ''),
-        vehicleBrand: vehicle.brand,
+        vehicleNumber: number,
+        vehicleBrand: brand,
         vehicleType: vehicle.type
       };
 
@@ -89,8 +94,6 @@ export const ProfileVehicleV2 = () => {
       </div>
     );
   }
-
-  const vehicleTypes = ["Scooter", "Motorcycle", "EV / Electric Scooter", "Bicycle"];
 
   return (
     <div className="min-h-screen bg-[#F8FAF9] font-poppins text-[#18332A] pb-24 max-w-md mx-auto relative">
@@ -129,28 +132,30 @@ export const ProfileVehicleV2 = () => {
               </label>
               {isEditing ? (
                 <div className="grid grid-cols-2 gap-2 pt-1">
-                  {vehicleTypes.map((t) => (
+                  {VEHICLE_TYPES.map(({ value, label }) => (
                     <button
-                      key={t}
+                      key={value}
                       type="button"
-                      onClick={() => setVehicle({ ...vehicle, type: t })}
+                      onClick={() => setVehicle({ ...vehicle, type: value })}
                       className={`py-2 px-3 rounded-xl text-xs font-semibold text-center border transition-all ${
-                        vehicle.type === t
+                        vehicle.type === value
                           ? "bg-[#087A45] text-white border-[#087A45]"
                           : "bg-[#F3FBF7] text-[#18332A] border-[#D6EFE2]"
                       }`}
                     >
-                      {t}
+                      {label}
                     </button>
                   ))}
                 </div>
               ) : (
                 <p className="text-sm font-semibold text-[#18332A]">
-                  {vehicle.type || "Scooter"}
+                  {getVehicleTypeLabel(vehicle.type)}
                 </p>
               )}
             </div>
 
+            {needsVehicleDetails && (
+            <>
             {/* Vehicle Brand / Model */}
             <div className="space-y-1 pt-2">
               <label className="text-[11px] font-semibold text-[#66736E] uppercase tracking-wider block">
@@ -190,6 +195,8 @@ export const ProfileVehicleV2 = () => {
                 </p>
               )}
             </div>
+            </>
+            )}
 
 
           </div>

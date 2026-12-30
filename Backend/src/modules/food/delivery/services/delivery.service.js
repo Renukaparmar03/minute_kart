@@ -9,6 +9,24 @@ import { ValidationError } from '../../../../core/auth/errors.js';
 import { getDeliveryCashLimitSettings } from '../../admin/services/admin.service.js';
 import { QuickReturnRequest } from '../../../quick-commerce/models/ReturnRequest.model.js';
 
+const PARTNER_DOCUMENT_FOLDERS = {
+    profilePhoto: 'food/delivery/profile',
+    aadharPhoto: 'food/delivery/aadhar',
+    aadharBackPhoto: 'food/delivery/aadhar',
+    panPhoto: 'food/delivery/pan',
+    drivingLicensePhoto: 'food/delivery/license'
+};
+
+/** Stores all submitted documents in parallel and returns { field: url }. */
+const uploadPartnerDocuments = async (files) => {
+    const entries = await Promise.all(
+        Object.entries(PARTNER_DOCUMENT_FOLDERS)
+            .filter(([field]) => files?.[field]?.[0])
+            .map(async ([field, folder]) => [field, await uploadImageBuffer(files[field][0].buffer, folder)])
+    );
+    return Object.fromEntries(entries);
+};
+
 export const registerDeliveryPartner = async (payload, files) => {
     const { 
         name, phone, email, countryCode, address, city, state, 
@@ -26,23 +44,7 @@ export const registerDeliveryPartner = async (payload, files) => {
         await FoodDeliveryPartner.deleteMany({ phone });
     }
 
-    const images = {};
-
-    if (files?.profilePhoto?.[0]) {
-        images.profilePhoto = await uploadImageBuffer(files.profilePhoto[0].buffer, 'food/delivery/profile');
-    }
-    if (files?.aadharPhoto?.[0]) {
-        images.aadharPhoto = await uploadImageBuffer(files.aadharPhoto[0].buffer, 'food/delivery/aadhar');
-    }
-    if (files?.panPhoto?.[0]) {
-        images.panPhoto = await uploadImageBuffer(files.panPhoto[0].buffer, 'food/delivery/pan');
-    }
-    if (files?.drivingLicensePhoto?.[0]) {
-        images.drivingLicensePhoto = await uploadImageBuffer(
-            files.drivingLicensePhoto[0].buffer,
-            'food/delivery/license'
-        );
-    }
+    const images = await uploadPartnerDocuments(files);
 
     const partner = await FoodDeliveryPartner.create({
         name,
@@ -169,21 +171,7 @@ export const updateDeliveryPartnerProfile = async (userId, payload, files) => {
         }
     }
 
-    if (files?.profilePhoto?.[0]) {
-        partner.profilePhoto = await uploadImageBuffer(files.profilePhoto[0].buffer, 'food/delivery/profile');
-    }
-    if (files?.aadharPhoto?.[0]) {
-        partner.aadharPhoto = await uploadImageBuffer(files.aadharPhoto[0].buffer, 'food/delivery/aadhar');
-    }
-    if (files?.panPhoto?.[0]) {
-        partner.panPhoto = await uploadImageBuffer(files.panPhoto[0].buffer, 'food/delivery/pan');
-    }
-    if (files?.drivingLicensePhoto?.[0]) {
-        partner.drivingLicensePhoto = await uploadImageBuffer(
-            files.drivingLicensePhoto[0].buffer,
-            'food/delivery/license'
-        );
-    }
+    Object.assign(partner, await uploadPartnerDocuments(files));
 
     if (aadharNumber !== undefined) partner.aadharNumber = aadharNumber;
     if (panNumber !== undefined) partner.panNumber = panNumber;
@@ -203,7 +191,8 @@ export const updateDeliveryPartnerDetails = async (userId, payload) => {
 
     const vehicle = payload?.vehicle;
     if (vehicle && typeof vehicle === 'object') {
-        if (vehicle.number !== undefined) partner.vehicleNumber = String(vehicle.number || '').trim();
+        // Unique sparse index: an empty number must be unset, not stored as ''.
+        if (vehicle.number !== undefined) partner.vehicleNumber = String(vehicle.number || '').trim() || undefined;
         if (vehicle.type !== undefined) partner.vehicleType = String(vehicle.type || '').trim();
         if (vehicle.brand !== undefined) partner.vehicleName = String(vehicle.brand || '').trim();
         if (vehicle.model !== undefined) partner.vehicleName = String(vehicle.model || '').trim();

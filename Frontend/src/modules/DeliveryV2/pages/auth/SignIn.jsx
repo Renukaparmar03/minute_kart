@@ -64,6 +64,14 @@ export default function DeliverySignIn() {
   }, [navigate])
 
   useEffect(() => {
+    const reason = sessionStorage.getItem("deliveryLogoutReason")
+    if (reason) {
+      sessionStorage.removeItem("deliveryLogoutReason")
+      toast.error(reason, { duration: 8000 })
+    }
+  }, [])
+
+  useEffect(() => {
     const fetchSettings = async () => {
       try {
         const settings = await loadBusinessSettings()

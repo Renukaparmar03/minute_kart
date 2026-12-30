@@ -68,6 +68,9 @@ const deliveryPartnerSchema = new mongoose.Schema(
         aadharPhoto: {
             type: String
         },
+        aadharBackPhoto: {
+            type: String
+        },
         panPhoto: {
             type: String
         },
@@ -100,6 +103,8 @@ const deliveryPartnerSchema = new mongoose.Schema(
         lastLat: { type: Number },
         lastLng: { type: Number },
         lastLocationAt: { type: Date },
+        // Only the most recent login is valid; tokens carrying another sid are rejected.
+        activeSessionId: { type: String, select: false },
         referralCode: { type: String, index: true },
         referredBy: {
             type: mongoose.Schema.Types.ObjectId,

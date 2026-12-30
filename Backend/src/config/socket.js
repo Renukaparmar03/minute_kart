@@ -81,6 +81,13 @@ export const initSocket = async (server) => {
             const decoded = verifyAccessToken(token);
             const normalizedRole = String(decoded.role || '').trim().toUpperCase();
             const userId = decoded.userId || decoded.sub;
+            if (normalizedRole === 'DELIVERY_PARTNER') {
+                const { FoodDeliveryPartner } = await import('../modules/food/delivery/models/deliveryPartner.model.js');
+                const partner = await FoodDeliveryPartner.findById(userId).select('+activeSessionId').lean();
+                if (partner?.activeSessionId && partner.activeSessionId !== decoded.sid) {
+                    return next(new Error('SESSION_REPLACED'));
+                }
+            }
             socket.user = { userId, role: decoded.role, authType: 'food' };
             socket.auth = {
                 sub: userId,

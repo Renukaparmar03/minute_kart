@@ -101,7 +101,7 @@ export const normalizePickupPoints = (order) => {
           order?.dispatchLeg?.phone ||
             (pickupType === "quick"
               ? order?.storePhone || order?.sellerPhone
-              : order?.restaurantPhone || order?.restaurantId?.phone) ||
+              : order?.restaurantPhone || order?.restaurantId?.phone || order?.restaurantId?.ownerPhone) ||
             "",
         ).trim(),
         location: dispatchLegLocation,
@@ -137,7 +137,7 @@ export const normalizePickupPoints = (order) => {
   const fallbackPhone = String(
     fallbackPickupType === "quick"
       ? order?.storePhone || order?.sellerPhone || order?.seller?.phone || ""
-      : order?.restaurantPhone || order?.restaurantId?.phone || ""
+      : order?.restaurantPhone || order?.restaurantId?.phone || order?.restaurantId?.ownerPhone || ""
   ).trim();
 
   return [
@@ -161,6 +161,41 @@ export const normalizePickupPoints = (order) => {
         : (order?.restaurantImage || order?.restaurantId?.profileImage || order?.restaurantId?.logo || ""),
     },
   ];
+};
+
+/** Customer name, phone, address and Google Maps directions link for the drop leg. */
+export const getCustomerDrop = (order) => {
+  const address = order?.deliveryAddress || {};
+  const addressText =
+    [
+      address.street || address.addressLine1,
+      address.additionalDetails,
+      address.landmark,
+      address.city,
+      address.state,
+      address.zipCode,
+    ]
+      .map((part) => String(part || "").trim())
+      .filter(Boolean)
+      .join(", ") ||
+    address.formattedAddress ||
+    order?.customerAddress ||
+    "";
+  const location =
+    normalizeLocationPoint(order?.customerLocation) || normalizeLocationPoint(address);
+  const destination = location ? `${location.lat},${location.lng}` : addressText;
+
+  return {
+    name:
+      order?.customerName || address.fullName || address.name || order?.userId?.name || "Customer",
+    phone: String(
+      order?.customerPhone || address.phone || order?.userId?.phone || order?.userPhone || "",
+    ).trim(),
+    address: addressText || formatCoordinateAddress(location),
+    mapsUrl: destination
+      ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}`
+      : "",
+  };
 };
 
 export const getPrimaryPickupLocation = (order) => {

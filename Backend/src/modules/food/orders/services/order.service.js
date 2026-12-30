@@ -920,7 +920,7 @@ function buildDeliverySocketPayload(orderDoc, restaurantDoc = null) {
       restaurantLocation?.formattedAddress ||
       restaurant?.addressLine1 ||
       "",
-    restaurantPhone: restaurant?.phone || "",
+    restaurantPhone: restaurant?.phone || restaurant?.ownerPhone || "",
     restaurantImage: restaurant?.profileImage || restaurant?.logo || restaurant?.image || order?.restaurantImage || order?.restaurantId?.profileImage || "",
     storeImage: restaurant?.profileImage || order?.storeImage || order?.sellerImage || "",
     sellerImage: restaurant?.profileImage || order?.sellerImage || "",
@@ -2713,7 +2713,8 @@ export async function getOrderById(
   const order = await FoodOrder.findOne(identity)
     .populate(
       "restaurantId",
-      "restaurantName profileImage area city location rating totalRatings",
+      // Owner's number is only for the rider's call button, never for customers.
+      `restaurantName profileImage area city location rating totalRatings${deliveryPartnerId ? " ownerPhone" : ""}`,
     )
     .populate("dispatch.deliveryPartnerId", "name phone rating totalRatings")
     .populate("dispatchPlan.legs.deliveryPartnerId", "name phone rating totalRatings")
@@ -3469,7 +3470,7 @@ export async function getCurrentTripDelivery(deliveryPartnerId) {
       $in: ["confirmed", "preparing", "ready_for_pickup", "picked_up", "reached_pickup", "reached_drop"]
     }
   })
-    .populate({ path: "restaurantId", select: "restaurantName name phone location addressLine1 area city state profileImage" })
+    .populate({ path: "restaurantId", select: "restaurantName name phone ownerPhone location addressLine1 area city state profileImage" })
     .populate({ path: "userId", select: "name phone" })
     .sort({ updatedAt: -1 })
     .lean();
@@ -4041,6 +4042,43 @@ export async function confirmReachedDropDelivery(orderId, deliveryPartnerId) {
         dropOtpVerified: order.deliveryVerification?.dropOtp?.verified ?? false
     });
     return sanitizeOrderForExternal(order);
+}
+
+/** Sends the current handover OTP to the customer again (in-app + push). The OTP is never returned to the rider. */
+export async function resendDropOtpDelivery(orderId, deliveryPartnerId) {
+  const identity = buildOrderIdentityFilter(orderId);
+  if (!identity) throw new ValidationError("Order id required");
+
+  const order = await FoodOrder.findOne(identity).select("+deliveryOtp");
+  if (!order) throw new NotFoundError("Order not found");
+  if (!isOrderAssignedToDeliveryPartner(order, deliveryPartnerId)) {
+    throw new ForbiddenError("Not your order");
+  }
+
+  const dropOtp = order.deliveryVerification?.dropOtp;
+  if (dropOtp?.verified) throw new ValidationError("OTP is already verified");
+
+  const plainOtp = String(order.deliveryOtp || "").trim();
+  if (!dropOtp?.required || !plainOtp) {
+    throw new ValidationError("Confirm reached drop first.");
+  }
+
+  emitDeliveryDropOtpToUser(order, plainOtp);
+  if (order.userId) {
+    await notifyOwnerSafely(
+      { ownerType: "USER", ownerId: order.userId },
+      {
+        title: "Delivery OTP",
+        body: `Your handover OTP is ${plainOtp}. Share it with your delivery partner to receive the order.`,
+        data: {
+          type: "delivery_drop_otp",
+          orderId: String(order.orderId || order.order_id || order._id),
+          orderMongoId: String(order._id),
+        },
+      },
+    );
+  }
+  return { sent: true };
 }
 
 export async function verifyDropOtpDelivery(orderId, deliveryPartnerId, otp) {

@@ -4480,8 +4480,12 @@ export async function getDeliveryPartnerById(id) {
         status: partner.status === 'rejected' ? 'blocked' : partner.status,
         profileImage: partner.profilePhoto ? { url: partner.profilePhoto } : null,
         documents: {
-            aadhar: (partner.aadharPhoto || partner.aadharNumber)
-                ? { number: partner.aadharNumber || null, document: partner.aadharPhoto || null }
+            aadhar: (partner.aadharPhoto || partner.aadharBackPhoto || partner.aadharNumber)
+                ? {
+                    number: partner.aadharNumber || null,
+                    document: partner.aadharPhoto || null,
+                    documentBack: partner.aadharBackPhoto || null
+                }
                 : null,
             pan: (partner.panPhoto || partner.panNumber)
                 ? { number: partner.panNumber || null, document: partner.panPhoto || null }

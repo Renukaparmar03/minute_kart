@@ -48,8 +48,11 @@ export const authMiddleware = (req, res, next) => {
             }).catch(() => sendError(res, 401, 'Authentication failed'));
             return;
         } else if (decoded.role === 'DELIVERY_PARTNER') {
-            FoodDeliveryPartner.findById(decoded.userId).select('status').lean().then((doc) => {
+            FoodDeliveryPartner.findById(decoded.userId).select('status +activeSessionId').lean().then((doc) => {
                 if (!doc || doc.status === 'rejected') return sendError(res, 401, 'Delivery Partner account is rejected');
+                if (doc.activeSessionId && doc.activeSessionId !== decoded.sid) {
+                    return sendError(res, 401, 'Logged in on another device');
+                }
                 next();
             }).catch(() => sendError(res, 401, 'Authentication failed'));
             return;

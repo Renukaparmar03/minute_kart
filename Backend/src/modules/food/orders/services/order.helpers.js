@@ -227,7 +227,7 @@ export function buildDeliverySocketPayload(orderDoc, restaurantDoc = null) {
       restaurantLocation?.formattedAddress ||
       restaurant?.addressLine1 ||
       "",
-    restaurantPhone: restaurant?.phone || "",
+    restaurantPhone: restaurant?.phone || restaurant?.ownerPhone || "",
     restaurantImage: restaurant?.profileImage || restaurant?.logo || restaurant?.image || order?.restaurantImage || order?.restaurantId?.profileImage || "",
     storeImage: restaurant?.profileImage || order?.storeImage || order?.sellerImage || "",
     sellerImage: restaurant?.profileImage || order?.sellerImage || "",

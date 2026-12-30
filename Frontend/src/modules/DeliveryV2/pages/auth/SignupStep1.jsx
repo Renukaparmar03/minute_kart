@@ -3,6 +3,7 @@ import { useNavigate, useLocation } from "react-router-dom"
 import { ArrowLeft } from "lucide-react"
 import { toast } from "sonner"
 import useDeliveryBackNavigation from "../../hooks/useDeliveryBackNavigation"
+import { VEHICLE_TYPES, isUnregisteredVehicle, normalizeVehicleType } from "../../utils/vehicleTypes"
 const debugLog = (...args) => {}
 const debugWarn = (...args) => {}
 const debugError = (...args) => {}
@@ -36,13 +37,19 @@ export default function SignupStep1() {
     if (saved) {
       try {
         const parsed = JSON.parse(saved)
-        return { ...base, ...parsed, ref: parsed.ref || queryRef }
+        return {
+          ...base,
+          ...parsed,
+          vehicleType: normalizeVehicleType(parsed.vehicleType),
+          ref: parsed.ref || queryRef
+        }
       } catch (e) {
         debugError("Error parsing saved details:", e)
       }
     }
     return base
   })
+  const needsVehicleDetails = !isUnregisteredVehicle(formData.vehicleType)
   const [errors, setErrors] = useState({})
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [keyboardInset, setKeyboardInset] = useState(0)
@@ -201,13 +208,13 @@ export default function SignupStep1() {
       newErrors.state = "State can contain letters only"
     }
 
-    if (!formData.vehicleNumber.trim()) {
+    if (needsVehicleDetails && !formData.vehicleNumber.trim()) {
       newErrors.vehicleNumber = "Vehicle number is required"
-    } else if (!/^[A-Z]{2}[0-9]{1,2}[A-Z]{1,2}[0-9]{4}$/.test(formData.vehicleNumber)) {
+    } else if (needsVehicleDetails && !/^[A-Z]{2}[0-9]{1,2}[A-Z]{1,2}[0-9]{4}$/.test(formData.vehicleNumber)) {
       newErrors.vehicleNumber = "Invalid Indian vehicle number format (e.g., MH12AB1234)"
     }
 
-    if (formData.drivingLicenseNumber.trim() && !/^[A-Z]{2}[0-9]{2}[0-9]{4}[0-9]{7}$/.test(formData.drivingLicenseNumber)) {
+    if (needsVehicleDetails && formData.drivingLicenseNumber.trim() && !/^[A-Z]{2}[0-9]{2}[0-9]{4}[0-9]{7}$/.test(formData.drivingLicenseNumber)) {
       newErrors.drivingLicenseNumber = "Invalid DL format (e.g., MH1220110012345)"
     }
 
@@ -249,9 +256,9 @@ export default function SignupStep1() {
         city: formData.city.trim(),
         state: formData.state.trim(),
         vehicleType: formData.vehicleType || "bike",
-        vehicleName: formData.vehicleName?.trim() || "",
-        vehicleNumber: formData.vehicleNumber.trim(),
-        drivingLicenseNumber: formData.drivingLicenseNumber.trim().toUpperCase(),
+        vehicleName: needsVehicleDetails ? formData.vehicleName?.trim() || "" : "",
+        vehicleNumber: needsVehicleDetails ? formData.vehicleNumber.trim() : "",
+        drivingLicenseNumber: needsVehicleDetails ? formData.drivingLicenseNumber.trim().toUpperCase() : "",
         panNumber: formData.panNumber.trim().toUpperCase(),
         aadharNumber: formData.aadharNumber.replace(/\s/g, "")
       }
@@ -272,7 +279,7 @@ export default function SignupStep1() {
       style={{ paddingBottom: keyboardInset ? `${keyboardInset + 24}px` : undefined }}
     >
       {/* Header */}
-      <div className="bg-white px-4 py-3 flex items-center gap-4 border-b border-gray-200">
+      <div className="bg-white px-4 pb-3 safe-top-padding flex items-center gap-4 border-b border-gray-200">
         <button
           onClick={goBack}
           className="p-2 hover:bg-gray-100 rounded-full transition-colors"
@@ -391,13 +398,14 @@ export default function SignupStep1() {
               onChange={handleChange}
               className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#86bf24]"
             >
-              <option value="bike">Bike</option>
-              <option value="scooter">Scooter</option>
-              <option value="bicycle">Bicycle</option>
-              <option value="car">Car</option>
+              {VEHICLE_TYPES.map(({ value, label }) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
             </select>
           </div>
 
+          {needsVehicleDetails && (
+          <>
           {/* Vehicle Name */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -448,6 +456,9 @@ export default function SignupStep1() {
             />
             {errors.drivingLicenseNumber && <p className="text-red-500 text-sm mt-1">{errors.drivingLicenseNumber}</p>}
           </div>
+
+          </>
+          )}
 
           {/* PAN Number */}
           <div>

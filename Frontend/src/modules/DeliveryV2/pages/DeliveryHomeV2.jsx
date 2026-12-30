@@ -28,11 +28,11 @@ import {
   Bell, HelpCircle, AlertTriangle, 
   Wallet, History, User as UserIcon, LayoutGrid, Home, ClipboardList,
   Plus, Minus, Navigation2, Target, Play, CheckCircle2, Clock, ChevronDown,
-  Contact, Package
+  Contact, Package, Phone, MapPin
 } from 'lucide-react';
 
 import { getHaversineDistance, calculateETA, calculateHeading } from '@/modules/DeliveryV2/utils/geo';
-import { getPrimaryPickupLocation, normalizePickupPoints } from '@/modules/DeliveryV2/utils/orderRouting';
+import { getCustomerDrop, getPrimaryPickupLocation, normalizePickupPoints } from '@/modules/DeliveryV2/utils/orderRouting';
 import { useCompanyName } from "@food/hooks/useCompanyName";
 import { useNavigate } from 'react-router-dom';
 import useNotificationInbox from "@food/hooks/useNotificationInbox";
@@ -199,6 +199,8 @@ export default function DeliveryHomeV2({ tab = 'feed' }) {
       prevPolyline === normalizedPolyline ? prevPolyline : normalizedPolyline,
     );
   }, []);
+
+  const customerDrop = getCustomerDrop(activeOrder);
 
   const isLoggingOut = useRef(false);
   const handleLogout = useCallback(() => {
@@ -860,7 +862,7 @@ export default function DeliveryHomeV2({ tab = 'feed' }) {
               animate={{ y: 0 }}
               exit={{ y: '100%' }}
               transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-              className="fixed inset-x-0 top-0 bottom-[92px] z-[300] pointer-events-none flex items-end"
+              className={`fixed inset-x-0 top-0 ${incomingOrder ? 'bottom-0' : 'bottom-[92px]'} z-[300] pointer-events-none flex items-end`}
             >
               <div className="w-full pointer-events-auto relative">
                 {incomingOrder && (
@@ -908,6 +910,35 @@ export default function DeliveryHomeV2({ tab = 'feed' }) {
                                  {isWithinRange ? 'Ready - Swipe to Arrive ✓' : `${(distanceToTarget / 1000).toFixed(1)} km • ${eta || '--'} min Arrival`}
                                </p>
                             </div>
+                          </div>
+                        </div>
+
+                        {/* Customer address, call and map */}
+                        <div className="w-full flex items-start gap-2.5 rounded-xl border border-gray-100 bg-gray-50/80 p-2.5 mb-3 text-left">
+                          <MapPin className="w-4 h-4 text-[#86bf24] shrink-0 mt-0.5" />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-bold text-gray-950 truncate">{customerDrop.name}</p>
+                            <p className="text-xs font-medium text-gray-500 leading-snug line-clamp-3">{customerDrop.address || 'Address not available'}</p>
+                          </div>
+                          <div className="flex gap-1.5 shrink-0">
+                            {customerDrop.phone && (
+                              <button
+                                onClick={() => { window.location.href = `tel:${customerDrop.phone}`; }}
+                                className="w-9 h-9 rounded-full bg-[#f3f9e8] flex items-center justify-center text-[#86bf24] border border-[#e6f4cf] active:scale-95 transition-transform"
+                                title="Call customer"
+                              >
+                                <Phone className="w-4 h-4" />
+                              </button>
+                            )}
+                            {customerDrop.mapsUrl && (
+                              <button
+                                onClick={() => window.open(customerDrop.mapsUrl, '_blank')}
+                                className="w-9 h-9 rounded-full bg-gray-900 flex items-center justify-center text-white active:scale-95 transition-transform"
+                                title="Navigate to customer"
+                              >
+                                <Navigation2 className="w-4 h-4" />
+                              </button>
+                            )}
                           </div>
                         </div>
 

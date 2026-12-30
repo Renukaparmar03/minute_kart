@@ -897,7 +897,26 @@ export const useDeliveryNotifications = () => {
       debugLog('Resync completed', data);
     });
 
+    // Another device logged in with this number. Any API call then fails with 401 and
+    // the shared interceptor logs this device out; if this browser holds the new login, it stays.
+    const handleSessionReplaced = async () => {
+      const reasonKey = 'deliveryLogoutReason';
+      sessionStorage.setItem(reasonKey, 'You were logged out because this number logged in on another device.');
+      try {
+        await deliveryAPI.getCurrentDelivery(); // not cached, unlike getProfile
+        sessionStorage.removeItem(reasonKey);
+      } catch (error) {
+        if (error?.response?.status !== 401) sessionStorage.removeItem(reasonKey);
+      }
+    };
+    socketRef.current.on('session_replaced', handleSessionReplaced);
+
     socketRef.current.on('connect_error', (error) => {
+      if (error?.message === 'SESSION_REPLACED') {
+        socketRef.current?.disconnect();
+        void handleSessionReplaced();
+        return;
+      }
       debugError('Socket connection error', {
         message: error?.message,
         type: error?.type,

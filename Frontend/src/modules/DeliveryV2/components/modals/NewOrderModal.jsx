@@ -172,7 +172,7 @@ export const NewOrderModal = ({ order, onAccept, onReject, onMinimize }) => {
         initial={{ y: '100%' }}
         animate={{ y: 0 }}
         exit={{ y: '100%' }}
-        className="w-full max-w-lg bg-white rounded-t-[3rem] overflow-hidden shadow-[0_-20px_60px_rgba(0,0,0,0.5)] flex flex-col pt-2"
+        className="w-full max-w-lg bg-white rounded-t-[3rem] overflow-hidden shadow-[0_-20px_60px_rgba(0,0,0,0.5)] flex flex-col pt-2 max-h-[80vh]"
       >
         {/* Handle / Minimize */}
         <div className="w-full flex justify-center pb-1 pt-1 bg-white relative z-10 rounded-t-[2rem] -mb-[2px]">
@@ -182,7 +182,7 @@ export const NewOrderModal = ({ order, onAccept, onReject, onMinimize }) => {
         </div>
 
         {/* Header Ribbon (Old Green Style) */}
-        <div className="bg-[#86bf24] p-5 flex justify-between items-center text-white border-b border-[#86bf24]/20">
+        <div className="bg-[#86bf24] px-5 py-3 shrink-0 flex justify-between items-center text-white border-b border-[#86bf24]/20">
           <div>
             <p className="text-white/80 text-[10px] font-bold uppercase tracking-widest mb-0.5">Incoming Request</p>
             {mixedOrder && (
@@ -203,7 +203,7 @@ export const NewOrderModal = ({ order, onAccept, onReject, onMinimize }) => {
         </div>
 
         {/* Info Body */}
-        <div className="p-5 pb-8 space-y-6">
+        <div className="p-5 pb-6 space-y-4 overflow-y-auto">
           <div className="flex gap-4">
             <div className="flex flex-col items-center gap-1 mt-1.5 py-0.5">
               <div className={`w-4 h-4 rounded-full ${isReturnPickup ? 'bg-[#f3f9e8]0 border-blue-50 shadow-[#86bf24]/20' : 'bg-[#86bf24] border-[#f3f9e8] shadow-[#86bf24]/20'} border-[3px] shadow-lg`} />

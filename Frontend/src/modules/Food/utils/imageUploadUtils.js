@@ -103,12 +103,12 @@ export const convertBase64ToFile = (
 /**
  * Standard browser camera fallback
  */
-export const openBrowserCameraFallback = (onSelectFile) => {
+export const openBrowserCameraFallback = (onSelectFile, facing = "environment") => {
   try {
     openTransientImageInput({
       onSelectFile,
       accept: "image/*",
-      capture: "environment",
+      capture: facing,
     })
   } catch (error) {
     console.error("Browser camera fallback failed:", error)
@@ -130,10 +130,10 @@ export const isFlutterBridgeAvailable = () => {
 /**
  * Open camera via Flutter bridge or browser fallback
  */
-export const openCamera = async ({ onSelectFile, fileNamePrefix = "camera-photo", quality = 0.8 }) => {
+export const openCamera = async ({ onSelectFile, fileNamePrefix = "camera-photo", quality = 0.8, facing = "environment" }) => {
   try {
     if (!isFlutterBridgeAvailable()) {
-      openBrowserCameraFallback(onSelectFile)
+      openBrowserCameraFallback(onSelectFile, facing)
       return
     }
 
@@ -142,6 +142,7 @@ export const openCamera = async ({ onSelectFile, fileNamePrefix = "camera-photo"
       accept: "image/*",
       multiple: false,
       quality: quality,
+      cameraFacing: facing === "user" ? "front" : "back",
     })
 
     const isSuccess = result?.success === true || Boolean(result?.base64 || result?.base64String || result?.data?.base64)
@@ -173,7 +174,7 @@ export const openCamera = async ({ onSelectFile, fileNamePrefix = "camera-photo"
   } catch (error) {
     console.error("Camera capture failed:", error)
     // Try fallback on bridge failure
-    openBrowserCameraFallback(onSelectFile)
+    openBrowserCameraFallback(onSelectFile, facing)
   }
 }
 

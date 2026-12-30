@@ -59,6 +59,8 @@ const OtpModal = ({ order, onVerified, onClose }) => {
   const [otp, setOtp] = useState(["", "", "", ""]);
   const [isVerifyingOtp, setIsVerifyingOtp] = useState(false);
   const [isOtpVerified, setIsOtpVerified] = useState(false);
+  const [resendTimer, setResendTimer] = useState(30);
+  const [isResending, setIsResending] = useState(false);
   const inputRefs = useRef([]);
 
   useEffect(() => {
@@ -94,6 +96,25 @@ const OtpModal = ({ order, onVerified, onClose }) => {
   const handleKeyDown = (index, e) => {
     if (e.key === "Backspace" && !otp[index] && index > 0)
       inputRefs.current[index - 1]?.focus();
+  };
+
+  useEffect(() => {
+    if (resendTimer <= 0) return undefined;
+    const timer = setTimeout(() => setResendTimer((t) => t - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [resendTimer]);
+
+  const resendOtp = async () => {
+    setIsResending(true);
+    try {
+      await deliveryAPI.resendDropOtp(orderId);
+      toast.success("OTP sent to customer again");
+      setResendTimer(30);
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Could not resend OTP");
+    } finally {
+      setIsResending(false);
+    }
   };
 
   const verifyOtp = async () => {
@@ -166,6 +187,17 @@ const OtpModal = ({ order, onVerified, onClose }) => {
             />
           ))}
         </div>
+
+        {!isOtpVerified && !isAlreadyVerified && (
+          <button
+            type="button"
+            onClick={resendOtp}
+            disabled={resendTimer > 0 || isResending}
+            className="mx-auto -mt-3 mb-6 flex items-center gap-1.5 text-sm font-bold text-[#66941a] disabled:text-gray-400">
+            <RefreshCw className={`w-4 h-4 ${isResending ? "animate-spin" : ""}`} />
+            {resendTimer > 0 ? `Resend OTP in ${resendTimer}s` : "Resend OTP"}
+          </button>
+        )}
 
         <ActionSlider
           key="action-otp"
