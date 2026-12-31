@@ -68,3 +68,8 @@ export async function shareWithImage({ title, text, url, imageUrl }) {
 export function getDishShareUrl(dishId) {
   return `${window.location.origin}/api/v1/food/share/dish/${encodeURIComponent(dishId)}`
 }
+
+/** Same as getDishShareUrl, for a restaurant. */
+export function getRestaurantShareUrl(idOrSlug) {
+  return `${window.location.origin}/api/v1/food/share/restaurant/${encodeURIComponent(idOrSlug)}`
+}

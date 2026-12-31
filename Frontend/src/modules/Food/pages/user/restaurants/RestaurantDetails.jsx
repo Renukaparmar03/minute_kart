@@ -61,7 +61,7 @@ import {
 } from "@food/utils/foodVariants"
 import fssaiLogo from "@food/assets/fssai.png"
 import ExpandableDescription from "@food/components/user/ExpandableDescription"
-import { getDishShareUrl, shareWithImage } from "@food/utils/shareWithImage"
+import { getDishShareUrl, getRestaurantShareUrl, shareWithImage } from "@food/utils/shareWithImage"
 import { RestaurantDetailSkeleton } from "@food/components/ui/loading-skeletons"
 
 const debugLog = (...args) => {}
@@ -1513,8 +1513,7 @@ function RestaurantDetailsContent() {
     await shareOrOpenModal({
       title: restaurantName,
       text: `Check out ${restaurantName} on ${companyName}!`,
-      url: `${window.location.origin}/food/user/restaurants/${encodeURIComponent(restaurantSlug)}`,
-      imageUrl: restaurant?.profileImageUrl?.url || restaurant?.image || "",
+      url: getRestaurantShareUrl(restaurantSlug),
     })
   }
 

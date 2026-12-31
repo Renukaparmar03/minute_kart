@@ -16,6 +16,11 @@ import { toast } from "sonner";
 import { ActionSlider } from "@/modules/DeliveryV2/components/ui/ActionSlider";
 import { OrderIdBadge } from '@/modules/DeliveryV2/components/ui/OrderIdBadge';
 
+// Keeps the sheet below the phone status bar; anything longer scrolls inside it.
+// DeliveryHomeV2 lowers --sheet-gap while the keyboard is open, as the bottom nav is hidden then.
+const SHEET_CLASS =
+  "w-full max-h-[calc(100dvh-var(--sheet-gap,10rem))] overflow-y-auto bg-white rounded-t-3xl shadow-[0_-20px_60px_rgba(0,0,0,0.3)] px-4 pt-3 pb-4 pointer-events-auto max-w-lg";
+
 const Backdrop = ({ onClose }) => (
   <motion.div
     initial={{ opacity: 0 }}
@@ -31,11 +36,11 @@ const DeliveryInstructionsPanel = ({ note }) => {
   if (!text) return null;
 
   return (
-    <div className="w-full rounded-3xl mb-6 overflow-hidden border border-orange-100 shadow-sm">
-      <div className="bg-linear-to-r from-orange-500 to-amber-500 px-5 py-3 flex items-center justify-between">
+    <div className="w-full rounded-2xl mb-3 overflow-hidden border border-orange-100 shadow-sm">
+      <div className="bg-linear-to-r from-orange-500 to-amber-500 px-3 py-1.5 flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <div className="w-9 h-9 bg-white/20 rounded-2xl flex items-center justify-center text-white">
-            <Package className="w-5 h-5" />
+          <div className="w-7 h-7 bg-white/20 rounded-lg flex items-center justify-center text-white">
+            <Package className="w-4 h-4" />
           </div>
           <div>
             <p className="text-[10px] font-black text-white uppercase tracking-[0.2em]">
@@ -47,7 +52,7 @@ const DeliveryInstructionsPanel = ({ note }) => {
           </div>
         </div>
       </div>
-      <div className="bg-orange-50 px-5 py-4">
+      <div className="bg-orange-50 px-3 py-2">
         <p className="text-sm font-bold text-gray-950 leading-relaxed wrap-break-word">
           “{text}”
         </p>
@@ -146,16 +151,16 @@ const OtpModal = ({ order, onVerified, onClose }) => {
         initial={{ y: "100%" }}
         animate={{ y: 0 }}
         exit={{ y: "100%" }}
-        className="w-full bg-white rounded-t-[2.5rem] shadow-[0_-20px_60px_rgba(0,0,0,0.3)] p-6 pb-12 pointer-events-auto max-w-lg">
-        <div className="w-12 h-1.5 bg-gray-200 rounded-full mx-auto mb-6" />
-        <div className="flex justify-between items-center mb-6">
+        className={SHEET_CLASS}>
+        <div className="w-10 h-1 bg-gray-200 rounded-full mx-auto mb-2" />
+        <div className="flex justify-between items-center mb-3">
           <div className="flex items-center gap-3">
             <div
-              className={`w-12 h-12 rounded-2xl flex items-center justify-center ${isOtpVerified ? "bg-[#e6f4cf] text-[#86bf24]" : "bg-gray-100 text-gray-500"}`}>
-              <ShieldCheck className="w-7 h-7" />
+              className={`w-9 h-9 rounded-xl flex items-center justify-center ${isOtpVerified ? "bg-[#e6f4cf] text-[#86bf24]" : "bg-gray-100 text-gray-500"}`}>
+              <ShieldCheck className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-xl font-bold text-gray-900">Handover Code</h2>
+              <h2 className="text-base leading-tight font-bold text-gray-900">Handover Code</h2>
               <p className="text-[10px] font-bold uppercase tracking-widest text-gray-400">
                 Step 1 of Verification
               </p>
@@ -163,15 +168,15 @@ const OtpModal = ({ order, onVerified, onClose }) => {
           </div>
           <button
             onClick={onClose}
-            className="p-2 bg-gray-50 rounded-full text-gray-400 hover:text-gray-600">
+            className="p-1.5 bg-gray-50 rounded-full text-gray-400 hover:text-gray-600">
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <OrderIdBadge order={order} className="mb-4" />
+        <OrderIdBadge order={order} className="mb-3" />
         <DeliveryInstructionsPanel note={order?.note} />
 
-        <div className="flex justify-center gap-3 mb-8">
+        <div className="flex justify-center gap-3 mb-3">
           {otp.map((digit, i) => (
             <input
               key={i}
@@ -181,7 +186,7 @@ const OtpModal = ({ order, onVerified, onClose }) => {
               value={digit}
               onChange={(e) => handleOtpChange(i, e.target.value)}
               onKeyDown={(e) => handleKeyDown(i, e)}
-              className={`w-14 h-18 bg-gray-50 border-2 rounded-2xl text-center text-3xl font-bold transition-all ${
+              className={`w-12 h-14 bg-gray-50 border-2 rounded-xl text-center text-2xl font-bold transition-all ${
                 isOtpVerified
                   ? "border-[#86bf24] bg-[#f3f9e8] text-[#66941a]"
                   : "border-gray-200 focus:border-[#86bf24] text-gray-700"
@@ -195,7 +200,7 @@ const OtpModal = ({ order, onVerified, onClose }) => {
             type="button"
             onClick={resendOtp}
             disabled={resendTimer > 0 || isResending}
-            className="mx-auto -mt-3 mb-6 flex items-center gap-1.5 text-sm font-bold text-[#66941a] disabled:text-gray-400">
+            className="mx-auto mb-3 flex items-center gap-1.5 text-sm font-bold text-[#66941a] disabled:text-gray-400">
             <RefreshCw className={`w-4 h-4 ${isResending ? "animate-spin" : ""}`} />
             {resendTimer > 0 ? `Resend OTP in ${resendTimer}s` : "Resend OTP"}
           </button>
@@ -219,6 +224,7 @@ const OtpModal = ({ order, onVerified, onClose }) => {
           }
           onConfirm={verifyOtp}
           color="bg-gray-900"
+          size="compact"
         />
       </motion.div>
     </div>
@@ -349,16 +355,16 @@ const PaymentModal = ({ order, otpString, onComplete, onClose }) => {
           initial={{ y: "100%" }}
           animate={{ y: 0 }}
           exit={{ y: "100%" }}
-          className="w-full bg-white rounded-t-[2.5rem] shadow-[0_-20px_60px_rgba(0,0,0,0.3)] p-6 pb-12 pointer-events-auto max-w-lg">
-          <div className="w-12 h-1.5 bg-gray-200 rounded-full mx-auto mb-6" />
-          <div className="flex justify-between items-center mb-6">
+          className={SHEET_CLASS}>
+          <div className="w-10 h-1 bg-gray-200 rounded-full mx-auto mb-2" />
+          <div className="flex justify-between items-center mb-3">
             <div className="flex items-center gap-3">
               <div
-                className={`w-12 h-12 rounded-2xl flex items-center justify-center ${isPaid ? "bg-[#e6f4cf] text-[#86bf24]" : "bg-amber-100 text-amber-600"}`}>
-                <IndianRupee className="w-7 h-7" />
+                className={`w-9 h-9 rounded-xl flex items-center justify-center ${isPaid ? "bg-[#e6f4cf] text-[#86bf24]" : "bg-amber-100 text-amber-600"}`}>
+                <IndianRupee className="w-5 h-5" />
               </div>
               <div>
-                <h2 className="text-xl font-bold text-gray-900">
+                <h2 className="text-base leading-tight font-bold text-gray-900">
                   Collect Payment
                 </h2>
                 <p className="text-[10px] font-bold uppercase tracking-widest text-gray-400">
@@ -368,21 +374,21 @@ const PaymentModal = ({ order, otpString, onComplete, onClose }) => {
             </div>
             <button
               onClick={onClose}
-              className="p-2 bg-gray-50 rounded-full text-gray-400 hover:text-gray-600">
+              className="p-1.5 bg-gray-50 rounded-full text-gray-400 hover:text-gray-600">
               <X className="w-5 h-5" />
             </button>
           </div>
 
-          <OrderIdBadge order={order} className="mb-4" />
+          <OrderIdBadge order={order} className="mb-3" />
         <DeliveryInstructionsPanel note={order?.note} />
 
-          <div className="bg-amber-50 rounded-3xl p-6 border border-amber-100 mb-8">
-            <div className="flex justify-between items-center mb-6">
+          <div className="bg-amber-50 rounded-2xl p-3 border border-amber-100 mb-3">
+            <div className="flex justify-between items-center mb-3">
               <div>
                 <p className="text-amber-700 text-[10px] font-bold uppercase tracking-widest mb-1">
                   {isPaid ? "Amount Paid Online" : "Cash to Collect"}
                 </p>
-                <p className="text-amber-950 text-4xl font-bold">
+                <p className="text-amber-950 text-2xl font-bold">
                   ₹{amountToCollect.toFixed(2)}
                 </p>
                 {Number(order.pricing?.deliveryTip) > 0 && (
@@ -399,11 +405,11 @@ const PaymentModal = ({ order, otpString, onComplete, onClose }) => {
             </div>
 
             {!isPaid && (
-              <div className="flex flex-col gap-3">
+              <div className="flex flex-col gap-2">
                 <button
                   onClick={generateQr}
                   disabled={isGeneratingQr}
-                  className={`w-full py-4 rounded-2xl font-bold text-xs uppercase tracking-widest flex items-center justify-center gap-2 transition-all ${
+                  className={`w-full py-3 rounded-xl font-bold text-xs uppercase tracking-widest flex items-center justify-center gap-2 transition-all ${
                     selectedMode === "qr"
                       ? "bg-amber-600 text-white shadow-lg ring-2 ring-amber-300 ring-offset-2"
                       : "bg-white border-2 border-amber-200 text-amber-800"
@@ -418,7 +424,7 @@ const PaymentModal = ({ order, otpString, onComplete, onClose }) => {
 
                 <button
                   onClick={handleCashSelection}
-                  className={`w-full py-4 rounded-2xl font-bold text-xs uppercase tracking-widest flex items-center justify-center gap-2 transition-all ${
+                  className={`w-full py-3 rounded-xl font-bold text-xs uppercase tracking-widest flex items-center justify-center gap-2 transition-all ${
                     selectedMode === "cash"
                       ? "bg-amber-600 text-white shadow-lg ring-2 ring-amber-300 ring-offset-2"
                       : "bg-white border-2 border-amber-200 text-amber-800"
@@ -430,7 +436,7 @@ const PaymentModal = ({ order, otpString, onComplete, onClose }) => {
             )}
 
             {isPaid && needsOtpReentry && (
-              <div className="flex flex-col gap-3 mt-4">
+              <div className="flex flex-col gap-2 mt-4">
                 <p className="text-sm font-bold text-gray-900 text-center">
                   Re-enter Handover Code to Complete
                 </p>
@@ -446,7 +452,7 @@ const PaymentModal = ({ order, otpString, onComplete, onClose }) => {
                         handlePaymentOtpChange(i, e.target.value)
                       }
                       onKeyDown={(e) => handlePaymentKeyDown(i, e)}
-                      className={`w-14 h-18 bg-gray-50 border-2 rounded-2xl text-center text-3xl font-bold transition-all ${
+                      className={`w-12 h-14 bg-gray-50 border-2 rounded-xl text-center text-2xl font-bold transition-all ${
                         isPaymentOtpVerified
                           ? "border-[#86bf24] bg-[#f3f9e8] text-[#66941a]"
                           : "border-gray-200 focus:border-[#86bf24] text-gray-700"
@@ -485,6 +491,7 @@ const PaymentModal = ({ order, otpString, onComplete, onClose }) => {
               }
             }}
             color="bg-[#86bf24]"
+            size="compact"
           />
         </motion.div>
       </div>
@@ -608,14 +615,14 @@ export const DeliveryVerificationModal = ({ order, onComplete, onClose }) => {
             initial={{ y: "100%" }}
             animate={{ y: 0 }}
             exit={{ y: "100%" }}
-            className="w-full bg-white rounded-t-[2.5rem] shadow-[0_-20px_60px_rgba(0,0,0,0.3)] p-6 pb-12 pointer-events-auto max-w-lg">
-            <div className="w-12 h-1.5 bg-gray-200 rounded-full mx-auto mb-6" />
-            <div className="flex items-center gap-3 mb-8">
-              <div className="w-12 h-12 rounded-2xl flex items-center justify-center bg-[#e6f4cf] text-[#86bf24]">
-                <CheckCircle2 className="w-7 h-7" />
+            className={SHEET_CLASS}>
+            <div className="w-10 h-1 bg-gray-200 rounded-full mx-auto mb-2" />
+            <div className="flex items-center gap-3 mb-4">
+              <div className="w-9 h-9 rounded-xl flex items-center justify-center bg-[#e6f4cf] text-[#86bf24]">
+                <CheckCircle2 className="w-5 h-5" />
               </div>
               <div>
-                <h2 className="text-xl font-bold text-gray-900">
+                <h2 className="text-base leading-tight font-bold text-gray-900">
                   OTP Verified
                 </h2>
                 <p className="text-[10px] font-bold uppercase tracking-widest text-[#86bf24]">
@@ -631,6 +638,7 @@ export const DeliveryVerificationModal = ({ order, onComplete, onClose }) => {
                 await onComplete(verifiedOtp);
               }}
               color="bg-[#86bf24]"
+              size="compact"
             />
           </motion.div>
         </div>

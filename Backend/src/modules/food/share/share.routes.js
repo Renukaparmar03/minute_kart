@@ -27,43 +27,47 @@ const isUsableImage = (image) => {
     return fs.existsSync(path.join(uploadRoot, path.basename(image)));
 };
 
-/**
- * Link shared for a dish. Chat apps read the Open Graph tags to draw the preview card
- * (they do not run the SPA's JavaScript); people are redirected to the dish page.
- */
-router.get('/dish/:id', async (req, res, next) => {
-    try {
-        const { id } = req.params;
-        const dish = mongoose.Types.ObjectId.isValid(id)
-            ? await FoodItem.findOne({ _id: id, approvalStatus: 'approved' })
-                .select('name image restaurantId')
-                .lean()
-            : null;
-        const restaurant = dish
-            ? await FoodRestaurant.findOne({ _id: dish.restaurantId, status: 'approved' })
-                .select('restaurantName restaurantNameNormalized profileImage coverImages')
-                .lean()
-            : null;
+const findDish = (id, filter = {}) =>
+    mongoose.isObjectIdOrHexString(id)
+        ? FoodItem.findOne({ ...filter, _id: id, approvalStatus: 'approved' })
+            .select('name image restaurantId')
+            .lean()
+        : null;
 
-        if (!restaurant) return res.redirect(302, '/food/user');
+const findRestaurant = (idOrSlug) => {
+    const value = String(idOrSlug || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const match = mongoose.isObjectIdOrHexString(value)
+        ? { _id: value }
+        : { restaurantNameNormalized: { $in: [value, value.replace(/-/g, ' ').replace(/\s+/g, ' ')] } };
+    return FoodRestaurant.findOne({ ...match, status: 'approved' })
+        .select('restaurantName restaurantNameNormalized profileImage coverImages')
+        .lean();
+};
 
-        const slug = String(restaurant.restaurantNameNormalized || restaurant._id).replace(/\s+/g, '-');
-        const target = `/food/user/restaurants/${encodeURIComponent(slug)}?dish=${dish._id}`;
+/** Preview page for a restaurant, or for one of its dishes when "dish" is given. */
+const sendPreview = (req, res, restaurant, dish) => {
+    // The restaurant page turns "-" into a space, so names that contain one only resolve by id.
+    const name = restaurant.restaurantNameNormalized || '';
+    const slug = !name || name.includes('-') ? String(restaurant._id) : name.replace(/\s+/g, '-');
+    const target = `/food/user/restaurants/${encodeURIComponent(slug)}${dish ? `?dish=${dish._id}` : ''}`;
 
-        const host = req.get('host');
-        const isLocal = /^(localhost|127\.0\.0\.1)(:|$)/.test(host || '');
-        const origin = `${isLocal ? 'http' : 'https'}://${host}`;
-        const image = [dish.image, restaurant.profileImage, ...(restaurant.coverImages || [])].find(isUsableImage)
-            || FALLBACK_IMAGE;
+    const host = req.get('host');
+    const isLocal = /^(localhost|127\.0\.0\.1)(:|$)/.test(host || '');
+    const origin = `${isLocal ? 'http' : 'https'}://${host}`;
+    const image = [dish?.image, restaurant.profileImage, ...(restaurant.coverImages || [])].find(isUsableImage)
+        || FALLBACK_IMAGE;
 
-        const title = escapeHtml(dish.name);
-        const description = escapeHtml(`${restaurant.restaurantName} on ${SITE_NAME}`);
-        const imageUrl = escapeHtml(new URL(image, origin).href);
-        const pageUrl = escapeHtml(`${origin}${req.originalUrl.split('?')[0]}`);
-        const href = escapeHtml(target);
+    const title = escapeHtml(dish ? dish.name : restaurant.restaurantName);
+    const description = escapeHtml(
+        dish ? `${restaurant.restaurantName} on ${SITE_NAME}` : `Order online on ${SITE_NAME}`
+    );
+    const imageUrl = escapeHtml(new URL(image, origin).href);
+    const sharePath = dish ? `dish/${dish._id}` : `restaurant/${restaurant._id}`;
+    const pageUrl = escapeHtml(`${origin}/api/v1/food/share/${sharePath}`);
+    const href = escapeHtml(target);
 
-        res.set('Cache-Control', 'public, max-age=300');
-        return res.type('html').send(`<!doctype html>
+    res.set('Cache-Control', 'public, max-age=300');
+    return res.type('html').send(`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -77,13 +81,37 @@ router.get('/dish/:id', async (req, res, next) => {
 <meta property="og:url" content="${pageUrl}">
 <meta property="og:image" content="${imageUrl}">
 <meta property="og:image:alt" content="${title}">
-<meta name="twitter:card" content="summary">
+<meta name="twitter:card" content="summary_large_image">
 </head>
 <body>
 <a id="open" href="${href}">Open ${title}</a>
 <script>location.replace(document.getElementById('open').href)</script>
 </body>
 </html>`);
+};
+
+/**
+ * Links shared for a dish or restaurant. Chat apps read the Open Graph tags to draw the preview
+ * card (they do not run the SPA's JavaScript); people are redirected to the real page.
+ */
+router.get('/dish/:id', async (req, res, next) => {
+    try {
+        const dish = await findDish(req.params.id);
+        const restaurant = dish ? await findRestaurant(dish.restaurantId) : null;
+        if (!restaurant) return res.redirect(302, '/food/user');
+        return sendPreview(req, res, restaurant, dish);
+    } catch (error) {
+        return next(error);
+    }
+});
+
+// nginx can also send chat-app crawlers here for /food/user/restaurants/:slug[?dish=id].
+router.get('/restaurant/:idOrSlug', async (req, res, next) => {
+    try {
+        const restaurant = await findRestaurant(req.params.idOrSlug);
+        if (!restaurant) return res.redirect(302, '/food/user');
+        const dish = await findDish(req.query.dish, { restaurantId: restaurant._id });
+        return sendPreview(req, res, restaurant, dish);
     } catch (error) {
         return next(error);
     }

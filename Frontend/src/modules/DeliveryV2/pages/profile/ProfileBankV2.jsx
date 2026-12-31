@@ -88,16 +88,12 @@ export const ProfileBankV2 = () => {
   // Handle Camera Capture for QR Code
   const handleCameraCapture = () => {
     openCamera({
-      onSuccess: (file) => {
-        if (file) {
-          setUpiQrFile(file);
-          setUpiQrPreview(URL.createObjectURL(file));
-          toast.success("UPI QR photo captured");
-        }
+      onSelectFile: (file) => {
+        setUpiQrFile(file);
+        setUpiQrPreview(URL.createObjectURL(file));
+        toast.success("UPI QR photo captured");
       },
-      onError: (err) => {
-        toast.error("Failed to open camera");
-      }
+      fileNamePrefix: "upi-qr"
     });
   };
 

@@ -15,6 +15,7 @@ import { PickupActionModal } from '@/modules/DeliveryV2/components/modals/Pickup
 import { DeliveryVerificationModal } from '@/modules/DeliveryV2/components/modals/DeliveryVerificationModal';
 import { OrderSummaryModal } from '@/modules/DeliveryV2/components/modals/OrderSummaryModal';
 import ActionSlider from '@/modules/DeliveryV2/components/ui/ActionSlider';
+import useKeyboardInset from '@/modules/DeliveryV2/hooks/useKeyboardInset';
 import { OrderIdBadge } from '@/modules/DeliveryV2/components/ui/OrderIdBadge';
 
 // Sub Pages
@@ -88,6 +89,7 @@ export default function DeliveryHomeV2({ tab = 'feed' }) {
     }
 }, [tab]);
 
+  const { isKeyboardOpen, keyboardInset } = useKeyboardInset();
   const [showVerification, setShowVerification] = useState(false);
   const [showEmergencyPopup, setShowEmergencyPopup] = useState(false);
   const [profileImage, setProfileImage] = useState(null);
@@ -866,7 +868,8 @@ export default function DeliveryHomeV2({ tab = 'feed' }) {
               animate={{ y: 0 }}
               exit={{ y: '100%' }}
               transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-              className={`fixed inset-x-0 top-0 ${incomingOrder ? 'bottom-0' : 'bottom-[92px]'} z-[300] pointer-events-none flex items-end`}
+              className={`fixed inset-x-0 top-0 ${incomingOrder || isKeyboardOpen ? 'bottom-0' : 'bottom-[92px]'} z-[300] pointer-events-none flex items-end`}
+              style={isKeyboardOpen ? { bottom: keyboardInset, '--sheet-gap': `${64 + keyboardInset}px` } : undefined}
             >
               <div className="w-full pointer-events-auto relative">
                 {incomingOrder && (
@@ -1063,8 +1066,8 @@ export default function DeliveryHomeV2({ tab = 'feed' }) {
         </motion.div>
       )}
 
-      {/* ─── 3. BOTTOM NAV (Fixed - Original) ─── */}
-      <div className="bg-white border-t border-gray-100 px-8 py-3 pb-6 flex justify-between items-center z-[200] shadow-[0_-5px_20px_rgba(0,0,0,0.05)]">
+      {/* ─── 3. BOTTOM NAV (hidden while typing, or the keyboard pushes it over the modal) ─── */}
+      <div className={`${isKeyboardOpen ? 'hidden' : 'flex'} bg-white border-t border-gray-100 px-8 py-3 pb-6 justify-between items-center z-[200] shadow-[0_-5px_20px_rgba(0,0,0,0.05)]`}>
          <button onClick={() => navigate('/food/delivery')} className={`flex flex-col items-center gap-1 transition-all ${currentTab === 'home' ? 'text-gray-950 scale-110' : 'text-gray-400 opacity-70'}`}>
             <Home className="w-6 h-6" /><span className="text-[11px] font-medium font-sans">Home</span>
          </button>

@@ -131,13 +131,15 @@ export const isFlutterBridgeAvailable = () => {
  * Open camera via Flutter bridge or browser fallback
  */
 export const openCamera = async ({ onSelectFile, fileNamePrefix = "camera-photo", quality = 0.8, facing = "environment" }) => {
+  let compressed = null
   try {
     if (!isFlutterBridgeAvailable()) {
       openBrowserCameraFallback(onSelectFile, facing)
       return
     }
 
-    const result = await window.flutter_inappwebview.callHandler("openCamera", {
+    const requestedAt = Date.now()
+    let result = await window.flutter_inappwebview.callHandler("openCamera", {
       source: "camera",
       accept: "image/*",
       multiple: false,
@@ -145,12 +147,28 @@ export const openCamera = async ({ onSelectFile, fileNamePrefix = "camera-photo"
       cameraFacing: facing === "user" ? "front" : "back",
     })
 
+    if (typeof result === "string" && result.trim().startsWith("{")) result = JSON.parse(result)
+
+    // An app build without this handler answers with nothing at once; nobody can take or
+    // cancel a photo that fast, so use the browser camera instead of silently doing nothing.
+    if (!result && Date.now() - requestedAt < 300) {
+      openBrowserCameraFallback(onSelectFile, facing)
+      return
+    }
+
     const isSuccess = result?.success === true || Boolean(result?.base64 || result?.base64String || result?.data?.base64)
-    if (!result || !isSuccess) return
+    if (!result || !isSuccess) {
+      const reason = String(result?.message || result?.error || "")
+      if (reason && !/cancel/i.test(reason)) toast.error(reason)
+      return
+    }
 
     let selectedFile = null
     const base64Value = result?.base64 || result?.base64String || result?.data?.base64
-    const mimeType = result?.mimeType || result?.type || result?.data?.mimeType || "image/jpeg"
+    const mimeType =
+      [result?.mimeType, result?.type, result?.data?.mimeType].find((type) =>
+        String(type || "").startsWith("image/"),
+      ) || "image/jpeg"
     const originalFileName = result?.fileName || result?.name || result?.data?.fileName || ""
 
     if (base64Value) {
@@ -169,13 +187,15 @@ export const openCamera = async ({ onSelectFile, fileNamePrefix = "camera-photo"
       return
     }
 
-    const compressed = await compressImage(selectedFile)
-    onSelectFile(compressed)
+    compressed = await compressImage(selectedFile)
   } catch (error) {
     console.error("Camera capture failed:", error)
     // Try fallback on bridge failure
     openBrowserCameraFallback(onSelectFile, facing)
+    return
   }
+  // Outside the try: an error in the page's own handler must not reopen the camera.
+  onSelectFile(compressed)
 }
 
 /**
