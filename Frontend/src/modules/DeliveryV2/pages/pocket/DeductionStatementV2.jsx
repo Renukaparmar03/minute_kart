@@ -58,7 +58,7 @@ export const DeductionStatementV2 = () => {
   return (
     <div className="min-h-screen bg-[#f6e9dc] font-poppins pb-32">
        {/* Header (Old Style) */}
-       <div className="bg-white border-b border-gray-200 px-4 py-4 safe-top flex items-center gap-4">
+       <div className="bg-white border-b border-gray-200 px-4 delivery-safe-top pb-4 flex items-center gap-4">
           <button 
             onClick={goBack}
             className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
@@ -85,7 +85,7 @@ export const DeductionStatementV2 = () => {
                    {[...Array(3)].map((_, i) => (
                       <div key={i} className="bg-white rounded-lg p-4 shadow-sm border border-gray-100 w-64 opacity-50">
                          <div className="flex items-start gap-3">
-                            <div className={`w-2 h-2 rounded mt-1 ${i === 0 ? 'bg-[#86bf24]' : i === 1 ? 'bg-orange-500' : 'bg-[#f3f9e8]0'}`}></div>
+                            <div className={`w-2 h-2 rounded mt-1 ${i === 0 ? 'bg-[#86bf24]' : i === 1 ? 'bg-orange-500' : 'bg-[#087A45]'}`}></div>
                             <div className="flex-1 space-y-2">
                                <div className="h-1.5 bg-gray-100 rounded w-3/4"></div>
                                <div className="h-1.5 bg-gray-100 rounded w-1/2"></div>
@@ -95,7 +95,7 @@ export const DeductionStatementV2 = () => {
                    ))}
                 </div>
                 <p className="text-gray-600 text-base font-bold">No transactions</p>
-                <p className="text-gray-400 text-xs font-medium mt-1">Is hafton mein koi deduction nahi hui.</p>
+                <p className="text-gray-400 text-xs font-medium mt-1">No deductions for this week.</p>
              </div>
           ) : (
              <div className="space-y-3 mb-6">
@@ -108,7 +108,7 @@ export const DeductionStatementV2 = () => {
                          <div className="flex items-center gap-3">
                             <div className={`w-2 h-2 rounded ${ 
                                index % 3 === 0 ? 'bg-[#86bf24]' : 
-                               index % 3 === 1 ? 'bg-orange-500' : 'bg-[#f3f9e8]0'
+                               index % 3 === 1 ? 'bg-orange-500' : 'bg-[#087A45]'
                             }`}></div>
                             <div>
                                <p className="text-gray-900 text-sm font-bold leading-tight">{item.description || 'System Deduction'}</p>

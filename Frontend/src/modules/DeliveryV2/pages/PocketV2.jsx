@@ -224,7 +224,7 @@ export const PocketV2 = () => {
     <div className="min-h-screen bg-slate-50 pb-32 font-poppins">
        
        {/* 0. Header */}
-       <div className="bg-[#087A45] text-white pt-8 pb-5 px-4 flex items-center gap-4 shadow-sm">
+       <div className="bg-[#087A45] text-white delivery-safe-top pb-5 px-4 flex items-center gap-4 shadow-sm">
           <button onClick={goBack} className="p-1 hover:bg-white/10 rounded-full transition-colors active:scale-95">
              <ArrowLeft className="w-6 h-6 text-white stroke-[2.2]" />
           </button>
@@ -327,7 +327,7 @@ export const PocketV2 = () => {
           <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden mb-6">
              <button 
                 onClick={() => navigate('/food/delivery/pocket/balance')}
-                className="w-full p-5 border-b border-gray-50 flex items-center justify-between active:bg-gray-50"
+                className="w-full p-5 border-b border-gray-50 flex items-center justify-between text-left active:bg-gray-50"
              >
                 <div className="flex items-center gap-4">
                    <div className="w-12 h-12 bg-[#e6f4ea] rounded-xl flex items-center justify-center text-[#087A45] border border-emerald-100">
@@ -346,7 +346,7 @@ export const PocketV2 = () => {
 
              <button 
                 onClick={() => navigate('/food/delivery/pocket/cash-limit')}
-                className="w-full p-5 border-b border-gray-50 flex items-center justify-between active:bg-gray-50"
+                className="w-full p-5 border-b border-gray-50 flex items-center justify-between text-left active:bg-gray-50"
              >
                 <div className="flex items-center gap-4">
                    <div className="w-12 h-12 bg-emerald-50 rounded-xl flex items-center justify-center text-[#087A45] border border-emerald-100">

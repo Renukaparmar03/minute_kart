@@ -14,7 +14,7 @@ export default function DeliveryHeader({ profileImage, userName = "Delivery Part
   };
 
   return (
-    <div className="bg-[#087A45] text-white pt-8 pb-5 px-4 rounded-none shadow-sm">
+    <div className="bg-[#087A45] text-white delivery-safe-top pb-5 px-4 rounded-none shadow-sm">
       <div className="flex items-center justify-between">
         {/* Left Side: Scooter Icon + App Name */}
         <div className="flex items-center gap-3">

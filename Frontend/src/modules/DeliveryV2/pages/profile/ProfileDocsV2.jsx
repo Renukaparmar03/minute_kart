@@ -73,12 +73,12 @@ export const ProfileDocsV2 = () => {
 
   return (
     <div className="min-h-screen bg-gray-50 font-poppins pb-20">
-       <div className="bg-white px-4 pt-[max(3.25rem,calc(env(safe-area-inset-top)+0.75rem))] pb-5 flex items-center gap-4 fixed top-0 w-full z-50 shadow-sm">
+       <div className="bg-white px-4 delivery-safe-top pb-5 flex items-center gap-4 fixed top-0 w-full z-50 shadow-sm">
           <button onClick={goBack}><ArrowLeft className="w-6 h-6 shadow-sm p-1 rounded-full bg-gray-50 bg-opacity-70" /></button>
           <h1 className="text-xl font-black">Registration Docs</h1>
        </div>
 
-       <div className="pt-[calc(max(3.25rem,calc(env(safe-area-inset-top)+0.75rem))+4.75rem)] px-4 space-y-8">
+       <div className="pt-[calc(var(--delivery-header-top)+4.75rem)] px-4 space-y-8">
           {/* 1. Vehicle Card */}
           <div className="bg-[#ff8100] rounded-2xl p-6 text-white shadow-xl shadow-orange-500/20 flex flex-col gap-2 relative overflow-hidden">
              <div className="absolute top-0 right-0 w-40 h-40 bg-white/10 rounded-full translate-x-20 -translate-y-20" />

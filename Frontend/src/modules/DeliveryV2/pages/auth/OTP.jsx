@@ -529,7 +529,7 @@ export default function DeliveryOTP() {
   }
 
   return (
-    <div className="min-h-screen min-h-[100dvh] w-full relative flex items-center justify-center font-sans overflow-y-auto bg-[#f5f8f2] py-8 px-4">
+    <div className="min-h-screen min-h-[100dvh] w-full relative flex items-center justify-center font-sans overflow-y-auto bg-[#f5f8f2] delivery-safe-top pb-8 px-4">
       {/* Background Ambient Blobs */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none z-0">
         <motion.div

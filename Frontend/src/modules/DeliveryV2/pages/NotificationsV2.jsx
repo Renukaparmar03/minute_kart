@@ -97,7 +97,7 @@ export default function NotificationsV2() {
 
   return (
     <div className="min-h-screen bg-white flex flex-col">
-      <div className="px-4 pt-4 pb-3 flex items-center gap-3 border-b border-gray-200">
+      <div className="px-4 delivery-safe-top pb-3 flex items-center gap-3 border-b border-gray-200">
         <button
           onClick={goBack}
           className="p-2 rounded-full hover:bg-gray-100"

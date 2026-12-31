@@ -117,7 +117,7 @@ export default function ShowIdCardV2() {
         {/* Close Button - Top Right */}
         <button
           onClick={goBack}
-          className="absolute top-4 right-4 p-2 hover:bg-gray-200 rounded-full transition-colors z-30 bg-white/50 backdrop-blur-md"
+          className="absolute top-[var(--delivery-header-top)] right-4 p-2 hover:bg-gray-200 rounded-full transition-colors z-30 bg-white/50 backdrop-blur-md"
         >
           <X className="w-6 h-6 text-black" />
         </button>

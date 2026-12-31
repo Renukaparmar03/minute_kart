@@ -674,7 +674,7 @@ export default function SignupStep2() {
   return (
     <div className="min-h-screen bg-gray-100">
       {/* Header */}
-      <div className="bg-white px-4 pb-3 safe-top-padding flex items-center gap-4 border-b border-gray-200">
+      <div className="bg-white px-4 pb-3 delivery-safe-top flex items-center gap-4 border-b border-gray-200">
         <button
           onClick={goBack}
           className="p-2 hover:bg-gray-100 rounded-full transition-colors"

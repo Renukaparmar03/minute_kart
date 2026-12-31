@@ -98,7 +98,7 @@ export const ProfileVehicleV2 = () => {
   return (
     <div className="min-h-screen bg-[#F8FAF9] font-poppins text-[#18332A] pb-24 max-w-md mx-auto relative">
       {/* Top Dark Green Header */}
-      <div className="bg-[#087A45] text-white pt-[max(3.25rem,calc(env(safe-area-inset-top)+0.75rem))] pb-5 px-4 flex items-center justify-between shadow-sm sticky top-0 z-50">
+      <div className="bg-[#087A45] text-white delivery-safe-top pb-5 px-4 flex items-center justify-between shadow-sm sticky top-0 z-50">
         <div className="flex items-center gap-4">
           <button onClick={goBack} className="p-1 hover:bg-white/10 rounded-full transition-colors active:scale-95">
             <ArrowLeft className="w-6 h-6 text-white stroke-[2.2]" />

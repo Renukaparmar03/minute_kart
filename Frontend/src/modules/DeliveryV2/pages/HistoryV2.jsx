@@ -170,7 +170,7 @@ export const HistoryV2 = () => {
   return (
     <div className="min-h-screen bg-white font-poppins pb-32">
        {/* 1. Simple Header */}
-       <div className="bg-[#087A45] text-white pt-8 pb-5 px-4 flex items-center gap-4 shadow-sm">
+       <div className="bg-[#087A45] text-white delivery-safe-top pb-5 px-4 flex items-center gap-4 shadow-sm">
           <button onClick={goBack} className="p-1 hover:bg-white/10 rounded-full transition-colors active:scale-95">
              <ArrowLeft className="w-6 h-6 text-white stroke-[2.2]" />
           </button>
@@ -207,12 +207,11 @@ export const HistoryV2 = () => {
              <span className="text-sm font-medium">{selectedTripType}</span>
              <ChevronDown className={`w-4 h-4 text-gray-400 transform transition-transform ${showTripTypePicker ? 'rotate-180' : ''}`} />
           </button>
-       </div>
 
        {/* Dropdowns */}
        <AnimatePresence>
           {showDatePicker && (
-             <motion.div initial={{ opacity: 0, y: -5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -5 }} className="fixed left-4 right-4 top-[185px] z-[200] bg-white rounded-2xl shadow-2xl border border-gray-100 max-h-[300px] overflow-y-auto p-2">
+             <motion.div initial={{ opacity: 0, y: -5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -5 }} className="absolute left-4 right-4 top-full z-[200] bg-white rounded-2xl shadow-2xl border border-gray-100 max-h-[300px] overflow-y-auto p-2">
                 {dateOptions.map((date, idx) => (
                    <button 
                       key={idx} 
@@ -225,7 +224,7 @@ export const HistoryV2 = () => {
              </motion.div>
           )}
           {showTripTypePicker && (
-             <motion.div initial={{ opacity: 0, y: -5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -5 }} className="fixed right-4 top-[185px] w-48 z-[200] bg-white rounded-2xl shadow-2xl border border-gray-100 p-2">
+             <motion.div initial={{ opacity: 0, y: -5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -5 }} className="absolute right-4 top-full w-48 z-[200] bg-white rounded-2xl shadow-2xl border border-gray-100 p-2">
                 {tripTypes.map((type, idx) => (
                    <button 
                       key={idx} 
@@ -238,6 +237,7 @@ export const HistoryV2 = () => {
              </motion.div>
           )}
        </AnimatePresence>
+       </div>
 
        {/* 4. Page Content */}
        <div className="px-4 py-2 space-y-5">

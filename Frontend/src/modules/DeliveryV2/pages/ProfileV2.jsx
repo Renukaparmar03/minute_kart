@@ -122,7 +122,7 @@ export const ProfileV2 = () => {
   return (
     <div className="min-h-screen bg-[#F8FAF9] text-[#18332A] font-poppins pb-24 max-w-md mx-auto relative">
       {/* 1. Header Bar */}
-      <div className="bg-[#087A45] text-white pt-[max(3.25rem,calc(env(safe-area-inset-top)+0.75rem))] pb-10 px-4 flex items-center gap-4">
+      <div className="bg-[#087A45] text-white delivery-safe-top pb-10 px-4 flex items-center gap-4">
         <button
           onClick={goBack}
           className="p-1 hover:bg-white/10 rounded-full transition-colors active:scale-95"
@@ -157,7 +157,7 @@ export const ProfileV2 = () => {
               {/* Rider Info */}
               <div className="flex flex-col">
                 <h2 className="text-[#18332A] font-bold text-[17px] leading-snug">
-                  {profile?.name || "Rohit Kumar"}
+                  {profile?.name || "Rider"}
                 </h2>
                 <span className="text-[#66736E] text-xs font-medium mt-0.5">
                   Delivery Partner

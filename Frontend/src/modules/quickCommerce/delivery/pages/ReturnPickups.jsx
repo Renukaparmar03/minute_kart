@@ -95,7 +95,7 @@ const ReturnPickups = () => {
   }
 
   return (
-    <div className="p-4 bg-gray-50 min-h-screen pb-20">
+    <div className="px-4 delivery-safe-top bg-gray-50 min-h-screen pb-20">
       <div className="mb-4 flex items-center justify-between">
         <h1 className="text-xl font-bold text-gray-900">Return Pickups</h1>
       </div>

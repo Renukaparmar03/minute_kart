@@ -682,7 +682,7 @@ export default function DeliveryHomeV2({ tab = 'feed' }) {
     <div className="relative h-screen w-full bg-white text-gray-900 overflow-hidden flex flex-col">
       {/* ─── 1. TOP HEADER (Dark Green #087A45 - Matched with Home Header) ─── */}
       {['feed'].includes(currentTab) && (
-      <div className="absolute top-0 inset-x-0 bg-[#087A45] shadow-md z-[200] safe-top pt-8 pb-4">
+      <div className="absolute top-0 inset-x-0 bg-[#087A45] shadow-md z-[200] delivery-safe-top pb-4">
         <div className="flex items-center justify-between px-4">
           <div className="flex items-center gap-3">
              <div 
@@ -801,6 +801,8 @@ export default function DeliveryHomeV2({ tab = 'feed' }) {
                    <button onClick={() => setZoom(z => Math.min(22, z + 1))} className="p-3 hover:bg-gray-50 border-b border-gray-100 text-gray-900 active:scale-90 transition-all" aria-label="Zoom in"><Plus className="w-5 h-5 stroke-[2.75]" /></button>
                    <button onClick={() => setZoom(z => Math.max(8, z - 1))} className="p-3 hover:bg-gray-50 text-gray-900 active:scale-90 transition-all" aria-label="Zoom out"><Minus className="w-5 h-5 stroke-[2.75]" /></button>
                 </div>
+                {/* GPS simulation is a testing tool: local dev only, never in the live app */}
+                {import.meta.env.DEV && (
                 <button 
                   onClick={() => {
                     const nextSimState = !isSimMode;
@@ -827,6 +829,7 @@ export default function DeliveryHomeV2({ tab = 'feed' }) {
                     <Play className={`w-4 h-4 fill-current ml-0.5 ${isSimMode ? 'animate-pulse' : ''}`} />
                   </div>
                 </button>
+                )}
                 <button 
                    onClick={() => mapRef.current?.setOptions({ gestureHandling: 'greedy' })} 
                    className="w-14 h-14 bg-white rounded-full shadow-2xl flex items-center justify-center text-[#86bf24] border border-gray-100 active:scale-90 transition-all"

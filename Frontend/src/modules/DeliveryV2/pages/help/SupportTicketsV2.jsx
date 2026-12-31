@@ -46,14 +46,14 @@ export const SupportTicketsV2 = () => {
   return (
     <div className="min-h-screen bg-white font-poppins pb-20">
       {/* Header */}
-      <div className="bg-white px-4 py-5 flex items-center gap-4 fixed top-0 w-full z-50 shadow-sm border-b border-gray-50">
+      <div className="bg-white px-4 delivery-safe-top pb-5 flex items-center gap-4 fixed top-0 w-full z-50 shadow-sm border-b border-gray-50">
         <button onClick={goBack} className="p-1 hover:bg-gray-50 rounded-full">
            <ArrowLeft className="w-6 h-6 text-gray-950" />
         </button>
         <h1 className="text-xl font-black text-gray-950">Support Tickets</h1>
       </div>
 
-      <div className="pt-24 px-4 space-y-6">
+      <div className="pt-[calc(var(--delivery-header-top)+5rem)] px-4 space-y-6">
         {/* Create Action */}
         <button 
           onClick={() => navigate("/food/delivery/help/tickets/create")}

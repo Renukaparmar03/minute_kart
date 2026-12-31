@@ -10,7 +10,7 @@ export default function PendingVerification() {
     ""
 
   return (
-    <div className="min-h-screen bg-[#f8faf8] px-6 py-10">
+    <div className="min-h-screen bg-[#f8faf8] px-6 delivery-safe-top pb-10">
       <div className="mx-auto flex min-h-[calc(100vh-5rem)] max-w-md flex-col justify-center">
         <div className="rounded-[28px] border border-[#e6f4cf] bg-white p-7 shadow-[0_24px_70px_rgba(15,23,42,0.08)]">
           <div className="mb-6 flex h-16 w-16 items-center justify-center rounded-2xl bg-[#f3f9e8] text-[#86bf24]">

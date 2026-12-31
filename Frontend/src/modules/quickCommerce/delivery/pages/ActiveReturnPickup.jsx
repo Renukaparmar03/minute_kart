@@ -162,7 +162,7 @@ const ActiveReturnPickup = () => {
   const slicedOrderId = displayOrderId ? (displayOrderId.length > 6 ? displayOrderId.slice(-6).toUpperCase() : displayOrderId.toUpperCase()) : "";
 
   return (
-    <div className="p-4 bg-gray-50 min-h-screen pb-24">
+    <div className="px-4 delivery-safe-top bg-gray-50 min-h-screen pb-24">
       <div className="mb-4 flex items-center gap-3">
         <button 
           onClick={() => navigate("/food/delivery")}

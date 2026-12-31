@@ -50,6 +50,8 @@
 
   /* Safe Area Insets for Mobile App & WebViews */
   --safe-area-top: max(2.75rem, env(safe-area-inset-top, 2.75rem));
+  /* Delivery app headers: clears the phone status bar plus a small gap */
+  --delivery-header-top: max(3.25rem, calc(env(safe-area-inset-top, 0px) + 0.75rem));
   --safe-area-bottom: 0px;
   --bottom-nav-safe: var(--safe-area-bottom, 0px);
 }
@@ -271,6 +273,11 @@
   .scrollbar-hide::-webkit-scrollbar,
   .no-scrollbar::-webkit-scrollbar {
     display: none;
+  }
+
+  /* Top padding for every delivery app page header */
+  .delivery-safe-top {
+    padding-top: var(--delivery-header-top);
   }
 
   /* Safe Area Header Utility for Mobile Status Bar */

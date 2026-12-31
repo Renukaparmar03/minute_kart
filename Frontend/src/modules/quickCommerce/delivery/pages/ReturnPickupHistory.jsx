@@ -36,7 +36,7 @@ const ReturnPickupHistory = () => {
   }
 
   return (
-    <div className="p-4 bg-gray-50 min-h-screen pb-20">
+    <div className="px-4 delivery-safe-top bg-gray-50 min-h-screen pb-20">
       <div className="mb-4">
         <h1 className="text-xl font-bold text-gray-900">Return History</h1>
         <p className="text-sm text-gray-500">Your completed return pickups</p>
