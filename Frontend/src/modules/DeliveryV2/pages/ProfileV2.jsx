@@ -120,7 +120,7 @@ export const ProfileV2 = () => {
   ];
 
   return (
-    <div className="min-h-screen bg-[#F8FAF9] text-[#18332A] font-poppins pb-24 max-w-md mx-auto relative">
+    <div className="delivery-profile-page min-h-screen bg-[#F8FAF9] text-[#18332A] font-poppins pb-24 max-w-md mx-auto relative">
       {/* 1. Header Bar */}
       <div className="bg-[#087A45] text-white delivery-safe-top pb-10 px-4 flex items-center gap-4">
         <button

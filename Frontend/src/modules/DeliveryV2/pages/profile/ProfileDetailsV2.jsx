@@ -453,7 +453,7 @@ export const ProfileDetailsV2 = () => {
   )
 
   return (
-    <div className="min-h-screen bg-[#FDFEFE] font-poppins pb-24">
+    <div className="delivery-profile-page min-h-screen bg-[#FDFEFE] font-poppins pb-24">
       {/* ─── HEADER ─── */}
       <div className="fixed top-0 inset-x-0 delivery-safe-top pb-3 bg-white/80 backdrop-blur-xl border-b border-gray-100 z-50 px-4 flex items-center justify-between">
         <div className="flex items-center gap-4">

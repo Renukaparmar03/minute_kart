@@ -96,7 +96,7 @@ export default function NotificationsV2() {
   };
 
   return (
-    <div className="min-h-screen bg-white flex flex-col">
+    <div className="delivery-profile-page min-h-screen bg-white flex flex-col">
       <div className="px-4 delivery-safe-top pb-3 flex items-center gap-3 border-b border-gray-200">
         <button
           onClick={goBack}

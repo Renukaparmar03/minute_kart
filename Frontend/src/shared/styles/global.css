@@ -280,6 +280,12 @@
     padding-top: var(--delivery-header-top);
   }
 
+  /* Profile section pages: 0.5rem lower. Put on the page root so the header and
+     the content offset below it move together. */
+  .delivery-profile-page {
+    --delivery-header-top: max(4.25rem, calc(env(safe-area-inset-top, 0px) + 1.75rem));
+  }
+
   /* Safe Area Header Utility for Mobile Status Bar */
   .safe-top-padding {
     padding-top: max(2.75rem, env(safe-area-inset-top, 2.75rem));
