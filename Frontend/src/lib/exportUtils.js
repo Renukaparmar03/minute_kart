@@ -27,5 +27,7 @@ export const exportToCSV = (data, fileName, headersMap = null) => {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  // The app WebView reads the blob asynchronously after the click, so revoking
+  // immediately makes the download fail with "URL revoked".
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 };

@@ -455,6 +455,16 @@ export default function SellerOnboarding() {
       return;
     }
 
+    // Same check as restaurant onboarding: the zone can be changed by hand after
+    // the address was picked, so make sure the two still agree.
+    if (
+      selectedZone?.coordinates?.length >= 3 &&
+      !isPointInPolygon(Number(form.lat), Number(form.lng), selectedZone.coordinates)
+    ) {
+      toast.error("Selected address is outside the selected zone");
+      return;
+    }
+
     if (!form.addressLine1.trim() || !form.area.trim() || !form.city.trim()) {
       toast.error("Shop/street address, area and city are required");
       return;

@@ -97,6 +97,9 @@ const Transactions = () => {
     return filteredTransactions.slice(start, end);
   }, [filteredTransactions, page, pageSize]);
 
+  // App WebViews ignore window.print(), so offer the download there instead.
+  const isAppWebView = Boolean(window.flutter_inappwebview || window.ReactNativeWebView);
+
   const handleDownloadReceipt = (txn) => {
     try {
       const record = {
@@ -237,14 +240,18 @@ const Transactions = () => {
       <BlurFade delay={0.4}>
         <Card className="border-none shadow-xl shadow-slate-200/50 overflow-hidden rounded-lg p-0 bg-white">
           {/* Toolbar */}
-          <div className="p-6 border-b border-slate-50 flex flex-col md:flex-row gap-4 items-center justify-between bg-white">
-            <div className="flex bg-slate-100 p-1 rounded-lg border border-slate-200 shrink-0">
+          <div className="p-4 sm:p-6 border-b border-slate-50 flex flex-col md:flex-row gap-4 items-center justify-between bg-white">
+            <div className="flex w-full md:w-auto overflow-x-auto no-scrollbar bg-slate-100 p-1 rounded-lg border border-slate-200 md:shrink-0">
               {["All", "Order Payment", "Withdrawal", "Adjustment"].map((tab) => (
                 <button
                   key={tab}
-                  onClick={() => setActiveTab(tab)}
+                  onClick={(e) => {
+                    setActiveTab(tab);
+                    setPage(1);
+                    e.currentTarget.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+                  }}
                   className={cn(
-                    "px-4 py-2 rounded-lg text-xs font-bold transition-all whitespace-nowrap",
+                    "shrink-0 px-4 py-2 rounded-lg text-xs font-bold transition-all whitespace-nowrap",
                     activeTab === tab
                       ? "bg-white text-slate-900 shadow-sm"
                       : "text-slate-600 hover:text-slate-700",
@@ -534,9 +541,9 @@ const Transactions = () => {
             <div className="grid grid-cols-2 gap-3 pt-2">
               <Button
                 variant="outline"
-                onClick={() => window.print()}
+                onClick={() => (isAppWebView ? handleDownloadReceipt(selectedTxn) : window.print())}
                 className="rounded-lg py-4 font-black bg-white">
-                PRINT RECEIPT
+                {isAppWebView ? "DOWNLOAD RECEIPT" : "PRINT RECEIPT"}
               </Button>
               <Button
                 onClick={() => setIsDetailModalOpen(false)}
