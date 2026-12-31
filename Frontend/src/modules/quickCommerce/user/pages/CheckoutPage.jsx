@@ -60,6 +60,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { playOrderPlacedSound } from "@food/utils/orderAcceptedSound";
 import emptyBoxAnimation from "../assets/lottie/Empty box.json";
 import {
   getQuickCategoriesPath,
@@ -1908,6 +1909,10 @@ const CheckoutPage = () => {
       setIsPlacingOrder(false);
     }
   };
+
+  useEffect(() => {
+    if (showSuccess) playOrderPlacedSound();
+  }, [showSuccess]);
 
   // After place order: listen for seller timeout / rejection (customer room + order room) and poll as fallback
   useEffect(() => {

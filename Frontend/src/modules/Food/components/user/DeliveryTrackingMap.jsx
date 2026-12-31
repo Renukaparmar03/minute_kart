@@ -620,10 +620,7 @@ const DeliveryTrackingMap = ({
                 {isQuickOrder ? (
                   <Store className="w-5 h-5 text-white" />
                 ) : (
-                  <StoreAvatar
-                    src={getStoreImage(order)}
-                    fallback={<Utensils className="w-5 h-5 text-white" />}
-                  />
+                  <Utensils className="w-5 h-5 text-white" />
                 )}
               </div>
             </div>

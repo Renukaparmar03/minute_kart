@@ -22,6 +22,8 @@ export const PocketBalanceV2 = () => {
   const [walletState, setWalletState] = useState({
      pocketBalance: 0,
      weeklyEarnings: 0,
+     weeklyTips: 0,
+     totalTips: 0,
      totalBonus: 0,
      totalWithdrawn: 0,
      cashCollected: 0,
@@ -57,6 +59,8 @@ export const PocketBalanceV2 = () => {
         setWalletState({
            pocketBalance: pocketBalance,
            weeklyEarnings: Number(summary.totalEarnings || summary.earnings || 0),
+           weeklyTips: Number(summary.totalTips) || 0,
+           totalTips: Number(wallet.totalTips) || 0,
            totalBonus: bonus,
            totalWithdrawn: Number(wallet.totalWithdrawn) || 0,
            cashCollected: Number(wallet.cashInHand) || 0,
@@ -168,7 +172,13 @@ export const PocketBalanceV2 = () => {
              </div>
 
              <div className="bg-white px-4">
-                <DetailRow label="Earnings" value={formatCurrency(walletState.weeklyEarnings)} />
+                <DetailRow label="Delivery earnings (this week)" value={formatCurrency(walletState.weeklyEarnings - walletState.weeklyTips)} />
+                <DetailRow label="Customer tips (this week)" value={formatCurrency(walletState.weeklyTips)} />
+                <DetailRow
+                   label="Customer tips (total)"
+                   value={formatCurrency(walletState.totalTips)}
+                   subLabel="Online tips are added to your pocket balance and withdrawn with it. Cash tips are already with you."
+                />
                 <DetailRow label="Bonus" value={formatCurrency(walletState.totalBonus)} />
                 <DetailRow label="Amount withdrawn" value={formatCurrency(walletState.totalWithdrawn)} />
                 <DetailRow label="Cash collected" value={formatCurrency(walletState.cashCollected)} />

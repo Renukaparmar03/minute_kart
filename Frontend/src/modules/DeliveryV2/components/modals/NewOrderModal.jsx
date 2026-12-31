@@ -2,6 +2,7 @@ import React, { useEffect, useState, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { User, MapPin, FastForward, Clock, Phone, ChefHat, ChevronDown } from 'lucide-react';
 import { ActionSlider } from '@/modules/DeliveryV2/components/ui/ActionSlider';
+import { OrderIdBadge } from '@/modules/DeliveryV2/components/ui/OrderIdBadge';
 import { useDeliveryStore } from '@/modules/DeliveryV2/store/useDeliveryStore';
 import { getHaversineDistance, calculateETA } from '@/modules/DeliveryV2/utils/geo';
 import { isMixedOrder, normalizePickupPoints } from '@/modules/DeliveryV2/utils/orderRouting';
@@ -204,6 +205,7 @@ export const NewOrderModal = ({ order, onAccept, onReject, onMinimize }) => {
 
         {/* Info Body */}
         <div className="p-5 pb-6 space-y-4 overflow-y-auto">
+          <OrderIdBadge order={order} />
           <div className="flex gap-4">
             <div className="flex flex-col items-center gap-1 mt-1.5 py-0.5">
               <div className={`w-4 h-4 rounded-full ${isReturnPickup ? 'bg-[#087A45] border-blue-50 shadow-[#86bf24]/20' : 'bg-[#86bf24] border-[#f3f9e8] shadow-[#86bf24]/20'} border-[3px] shadow-lg`} />

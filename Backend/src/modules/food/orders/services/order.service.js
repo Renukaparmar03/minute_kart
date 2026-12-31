@@ -1722,7 +1722,9 @@ export async function createOrder(userId, dto) {
           ? `Your quick order #${orderId} has been placed successfully.`
           : `Your order #${orderId} from ${primaryRestaurant?.sourceName || "the restaurant"} has been placed successfully.`,
       image: "https://i.ibb.co/3m2Yh7r/Appzeto-Brand-Image.png",
+      sound: !isAwaitingOnlinePayment,
       data: {
+        ...(isAwaitingOnlinePayment ? {} : { orderSound: "placed" }),
         type: isAwaitingOnlinePayment
           ? "order_created_pending_payment"
           : "order_created",
@@ -1845,7 +1847,9 @@ export async function finalizeOnlinePayment(orderMongoId, { paymentId, signature
       title: "Payment Successful! ✅",
       body: `We have received your payment of ₹${order.payment.amountDue} for Order #${order.orderId}.`,
       image: "https://i.ibb.co/3m2Yh7r/Appzeto-Brand-Image.png",
+      sound: true,
       data: {
+        orderSound: "placed",
         type: "payment_success",
         orderId: String(order.orderId),
         orderMongoId: String(order._id),
@@ -2110,8 +2114,8 @@ export async function getOrderById(
       // Owner's number is only for the rider's call button, never for customers.
       `restaurantName profileImage area city location rating totalRatings${deliveryPartnerId ? " ownerPhone" : ""}`,
     )
-    .populate("dispatch.deliveryPartnerId", "name phone rating totalRatings")
-    .populate("dispatchPlan.legs.deliveryPartnerId", "name phone rating totalRatings")
+    .populate("dispatch.deliveryPartnerId", "name phone rating totalRatings profilePhoto")
+    .populate("dispatchPlan.legs.deliveryPartnerId", "name phone rating totalRatings profilePhoto")
     .populate("userId", "name phone email")
     .select("+deliveryOtp")
     .lean();
@@ -2475,13 +2479,18 @@ export async function updateOrderStatusRestaurant(
       body = `Unfortunately, your order has been cancelled by the restaurant.${refundDetail}`;
     }
 
+    const acceptedStatuses = ["confirmed", "preparing"];
+    const isNewlyAccepted =
+      acceptedStatuses.includes(orderStatus) && !acceptedStatuses.includes(from);
     await notifyOwnersSafely(
       [{ ownerType: "USER", ownerId: order.userId }],
       {
         title: title,
         body: body,
         image: "https://i.ibb.co/3m2Yh7r/Appzeto-Brand-Image.png",
+        sound: isNewlyAccepted,
         data: {
+          ...(isNewlyAccepted ? { orderSound: "restaurant" } : {}),
           type: "order_status_update",
           orderId: order.orderId,
           orderMongoId: order._id?.toString?.() || "",
@@ -2949,6 +2958,24 @@ export async function acceptOrderDelivery(orderId, deliveryPartnerId, body = {})
     logger.warn(`Socket emit on acceptOrderDelivery failed: ${e?.message || e}`);
   }
 
+  if (!isRetry && order.userId) {
+    void notifyOwnerSafely(
+      { ownerType: "USER", ownerId: order.userId },
+      {
+        title: "Delivery partner assigned! 🛵",
+        body: `A delivery partner has accepted your order #${order.orderId}.`,
+        sound: true,
+        data: {
+          type: "order_status_update",
+          orderSound: "delivery",
+          orderId: String(order.orderId),
+          orderMongoId: String(order._id),
+          link: `/food/user/orders/${order._id}`,
+        },
+      },
+    );
+  }
+
   enqueueOrderEvent("delivery_assigned", {
     orderMongoId: order._id?.toString?.(),
     orderId: order.orderId,
@@ -3331,8 +3358,8 @@ export async function completeDelivery(orderId, deliveryPartnerId, body = {}) {
 
   // Online tip goes to the rider's wallet. A cash tip is already in the rider's hand.
   const deliveryTip = Number(order.pricing?.deliveryTip || 0);
-  const riderEarning =
-    Number(order.riderEarning || 0) + (payMethod !== "cash" ? deliveryTip : 0);
+  const riderTip = payMethod !== "cash" ? deliveryTip : 0;
+  const riderEarning = Number(order.riderEarning || 0) + riderTip;
 
   order = await claimOrderStatus(order, "delivered", {
     byRole: "DELIVERY_PARTNER",
@@ -3342,6 +3369,7 @@ export async function completeDelivery(orderId, deliveryPartnerId, body = {}) {
       "payment.method": payMethod,
       "payment.status": "paid",
       riderEarning,
+      riderTip,
       "deliveryState.currentPhase": "delivered",
       "deliveryState.status": "delivered",
       "deliveryState.deliveredAt": new Date(),

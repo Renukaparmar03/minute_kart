@@ -205,7 +205,7 @@ export async function tryAutoAssign(orderId, options = {}) {
           [{ ownerType: "ADMIN", ownerId: "GLOBAL" }], // Use GLOBAL or specific admin group if defined
           {
             title: "Unassigned Order Crisis!",
-            body: `Order #${order.order_id || order._id} has not been picked up for 5+ minutes. Manual intervention required!`,
+            body: `Order #${order.orderId || order._id} has not been picked up for 5+ minutes. Manual intervention required!`,
             data: {
               type: "admin_alert_unassigned",
               orderId: order._id.toString(),
@@ -284,7 +284,7 @@ export async function tryAutoAssign(orderId, options = {}) {
           eligible.map((p) => ({ ownerType: "DELIVERY_PARTNER", ownerId: p.partnerId })),
           {
             title: "New order assigned!",
-            body: `You have 30 seconds to accept Order #${order.order_id || order._id}.`,
+            body: `You have 30 seconds to accept Order #${order.orderId || order._id}.`,
             data: { type: "new_order", orderId: order._id.toString() },
           }
         );
@@ -318,7 +318,7 @@ export async function tryAutoAssign(orderId, options = {}) {
           { ownerType: "DELIVERY_PARTNER", ownerId: p.partnerId },
           {
             title: "New order assigned!",
-            body: `You have 30 seconds to accept Order #${order.order_id || order._id}.`,
+            body: `You have 30 seconds to accept Order #${order.orderId || order._id}.`,
             data: { type: "new_order", orderId: order._id.toString() },
           },
         );

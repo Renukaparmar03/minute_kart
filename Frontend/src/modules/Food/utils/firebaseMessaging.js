@@ -2,6 +2,7 @@ import { toast } from "sonner";
 import { userAPI, restaurantAPI, deliveryAPI, adminAPI } from "@food/api";
 import { sellerApi } from "../../seller/services/sellerApi";
 import { initializeApp, getApp, getApps } from "firebase/app";
+import { playOrderAcceptedSound } from "@food/utils/orderAcceptedSound";
 import fallbackNotificationSound from "@food/assets/audio/alert.mp3";
 
 const pushNotificationSoundPath = "/zomato_sms.mp3";
@@ -236,6 +237,14 @@ async function triggerWebViewNativeNotification(payload = {}) {
 }
 
 async function playPushSound(payload = {}) {
+  // Customer order events have their own sound in the open app; don't play a second one over it.
+  const { orderSound, orderMongoId, orderId } = payload?.data || {};
+  if (orderSound === "placed") return;
+  if (orderSound === "restaurant" || orderSound === "delivery") {
+    playOrderAcceptedSound(`${orderMongoId || orderId}:${orderSound}`);
+    return;
+  }
+
   try {
     pushDebugLog(PUSH_DEBUG_PREFIX, "playPushSound called", {
       notificationKey: getNotificationKey(payload),

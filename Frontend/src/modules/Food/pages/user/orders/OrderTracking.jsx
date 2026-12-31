@@ -43,8 +43,9 @@ import { useCompanyName } from "@food/hooks/useCompanyName"
 import { useUserNotifications } from "@food/hooks/useUserNotifications"
 import { customerApi } from "../../../../quickCommerce/user/services/customerApi"
 import DeliveryOtpDisplay from "../../../../quickCommerce/user/components/DeliveryOtpDisplay"
+import deliveryIcon from "@/assets/deliveryIcon.png"
 import circleIcon from "@food/assets/circleicon.png"
-import { RESTAURANT_PIN_SVG, CUSTOMER_PIN_SVG, RIDER_BIKE_SVG } from "@food/constants/mapIcons"
+import { RESTAURANT_PIN_SVG, CUSTOMER_PIN_SVG } from "@food/constants/mapIcons"
 
 // Fallback definitions in case imports fail at runtime or are shadowed
 const DEFAULT_CUSTOMER_PIN = `<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="#10B981"><path d="M12 2C8.13 2 5 5.13 5 9c0 4.17 4.42 9.92 6.24 12.11.4.48 1.08.48 1.52 0C14.58 18.92 19 13.17 19 9c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5S10.62 6.5 12 6.5 14.5 7.62 14.5 9 13.38 11.5 12 11.5z"/><circle cx="12" cy="9" r="3" fill="#FFFFFF"/></svg>`;
@@ -422,6 +423,7 @@ const normalizeDeliveryPartner = (partnerRef, fallbackName = "Delivery Partner")
       partnerRef?.avatar ||
         partnerRef?.profilePicture ||
         partnerRef?.profileImage ||
+        partnerRef?.profilePhoto ||
         "",
     ).trim(),
     rating: Number.isFinite(Number(partnerRef?.rating)) ? Number(partnerRef.rating) : null,
@@ -2120,7 +2122,7 @@ export default function OrderTracking() {
     },
     on_way: {
       title: "Out for delivery",
-      subtitle: typeof estimatedTime === 'number' ? `Arriving in ${estimatedTime} mins` : "Rider is out for delivery",
+      subtitle: typeof estimatedTime === 'number' ? (estimatedTime > 0 ? `Arriving in ${estimatedTime} ${estimatedTime === 1 ? "min" : "mins"}` : "Arriving any moment") : "Rider is out for delivery",
       color: "bg-green-600",
       iconType: 'rider'
     },
@@ -2238,7 +2240,7 @@ export default function OrderTracking() {
         animate={{ opacity: 1 }}
       >
         {/* Navigation bar */}
-        <div className="flex items-center justify-between gap-2 px-4 pt-[calc(env(safe-area-inset-top,0px)+2.5rem)] pb-3">
+        <div className="flex items-center justify-between gap-2 px-4 pt-[max(2.5rem,calc(env(safe-area-inset-top,0px)+0.5rem))] pb-1">
           <Link to={backPath}>
             <motion.button
               className="w-10 h-10 flex items-center justify-center"
@@ -2426,9 +2428,15 @@ export default function OrderTracking() {
               'bg-red-50 dark:bg-red-900/30'
             }`}>
               {currentStatus.iconType === 'rider' ? (
-                <div 
-                  dangerouslySetInnerHTML={{ __html: RIDER_BIKE_SVG.replace(/width="\d+"/, 'width="100%"').replace(/height="\d+"/, 'height="100%"') }} 
-                  className="w-full h-full" 
+                <img
+                  key={visibleDeliveryPartners[0]?.avatar || "default-rider"}
+                  src={visibleDeliveryPartners[0]?.avatar || deliveryIcon}
+                  alt={visibleDeliveryPartners[0]?.name || "Delivery partner"}
+                  className="w-full h-full object-cover"
+                  onError={(event) => {
+                    event.currentTarget.onerror = null
+                    event.currentTarget.src = deliveryIcon
+                  }}
                 />
               ) : currentStatus.iconType === 'cancelled' ? (
                 <div className="w-full h-full flex items-center justify-center p-2 text-red-500 dark:text-red-400">

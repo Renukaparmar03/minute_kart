@@ -34,6 +34,8 @@ export const PocketV2 = () => {
     payoutAmount: 0,
     payoutPeriod: 'Current Week',
     totalBonus: 0,
+    totalTips: 0,
+    weeklyTips: 0,
     bankDetailsFilled: false
   });
 
@@ -97,6 +99,8 @@ export const PocketV2 = () => {
           payoutAmount: Number(wallet.lastPayout?.amount || wallet.totalWithdrawn || 0),
           payoutPeriod: wallet.lastPayout ? new Date(wallet.lastPayout.date).toLocaleDateString() : 'No recent payout',
           totalBonus: walletBonus,
+          totalTips: Number(wallet.totalTips) || 0,
+          weeklyTips: Number(summary.totalTips) || 0,
           bankDetailsFilled: isFilled
         });
 
@@ -260,6 +264,12 @@ export const PocketV2 = () => {
              <h2 className="text-4xl font-black text-[#087A45] tracking-tighter">
                 ₹{walletState.weeklyEarnings.toFixed(0)}
              </h2>
+             {walletState.weeklyTips > 0 && (
+               <p className="mt-2 text-xs font-bold text-gray-500">
+                  Delivery ₹{(walletState.weeklyEarnings - walletState.weeklyTips).toFixed(2)}
+                  <span className="text-pink-600"> + Tips ₹{walletState.weeklyTips.toFixed(2)}</span>
+               </p>
+             )}
           </div>
 
           {/* 3. EARNINGS GUARANTEE - API DRIVEN (NO STATIC VALUES) */}
@@ -340,6 +350,25 @@ export const PocketV2 = () => {
                 </div>
                 <div className="flex items-center gap-2">
                    <span className="text-base font-black text-[#087A45]">₹{walletState.totalBalance.toFixed(2)}</span>
+                   <ChevronRight className="w-4 h-4 text-gray-300" />
+                </div>
+             </button>
+
+             <button 
+                onClick={() => navigate('/food/delivery/pocket/balance')}
+                className="w-full p-5 border-b border-gray-50 flex items-center justify-between text-left active:bg-gray-50"
+             >
+                <div className="flex items-center gap-4">
+                   <div className="w-12 h-12 bg-pink-50 rounded-xl flex items-center justify-center text-pink-600 border border-pink-100">
+                      <Gift className="w-6 h-6" />
+                   </div>
+                   <div>
+                      <span className="text-sm font-bold text-gray-800 block">Customer tips</span>
+                      <p className="text-[10px] text-gray-400 font-bold uppercase tracking-tight">Included in pocket balance</p>
+                   </div>
+                </div>
+                <div className="flex items-center gap-2">
+                   <span className="text-base font-black text-pink-600">₹{walletState.totalTips.toFixed(2)}</span>
                    <ChevronRight className="w-4 h-4 text-gray-300" />
                 </div>
              </button>

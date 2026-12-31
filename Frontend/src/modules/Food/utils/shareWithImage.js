@@ -63,3 +63,8 @@ export async function shareWithImage({ title, text, url, imageUrl }) {
   }
   return "unsupported"
 }
+
+/** Backend page whose Open Graph tags give chat apps a photo preview; it redirects to the dish. */
+export function getDishShareUrl(dishId) {
+  return `${window.location.origin}/api/v1/food/share/dish/${encodeURIComponent(dishId)}`
+}

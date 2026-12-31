@@ -9,7 +9,7 @@ import { Button } from "@food/components/ui/button"
 import { useLocationSelector } from "@food/components/user/UserLayout"
 import { useLocation } from "@food/hooks/useLocation"
 import { useZone } from "@food/hooks/useZone"
-import { preloadShareImage, shareWithImage } from "@food/utils/shareWithImage"
+import { getDishShareUrl, shareWithImage } from "@food/utils/shareWithImage"
 import { useCart } from "@food/context/CartContext"
 import { useProfile } from "@food/context/ProfileContext"
 import PageNavbar from "@food/components/user/PageNavbar"
@@ -1023,24 +1023,16 @@ export default function Under250() {
     })
   }
 
-  useEffect(() => {
-    if (showItemDetail) preloadShareImage(selectedItem?.image)
-  }, [showItemDetail, selectedItem?.image])
-
   const handleShareItem = async (item) => {
     if (!item) return
 
     const itemId = item.id || item._id
-    const restaurantSlug = item.restaurantSlug || item.slug || ""
-    const shareUrl = restaurantSlug
-      ? `${window.location.origin}/user/restaurants/${restaurantSlug}${itemId ? `?dish=${encodeURIComponent(itemId)}` : ""}`
-      : window.location.href
+    const shareUrl = itemId ? getDishShareUrl(itemId) : window.location.href
 
     const result = await shareWithImage({
       title: item.name || "Dish",
       text: `Check out ${item.name || "this dish"} from ${item.restaurant || "Under 250"}`,
       url: shareUrl,
-      imageUrl: item.image,
     })
     if (result === "unsupported") setShowShareOptions(true)
   }
@@ -1049,10 +1041,7 @@ export default function Under250() {
     if (!selectedItem) return
 
     const itemId = selectedItem.id || selectedItem._id
-    const restaurantSlug = selectedItem.restaurantSlug || selectedItem.slug || ""
-    const shareUrl = restaurantSlug
-      ? `${window.location.origin}/user/restaurants/${restaurantSlug}${itemId ? `?dish=${encodeURIComponent(itemId)}` : ""}`
-      : window.location.href
+    const shareUrl = itemId ? getDishShareUrl(itemId) : window.location.href
     const shareText = `Check out ${selectedItem.name || "this dish"} from ${selectedItem.restaurant || "Under 250"}`
     const encodedUrl = encodeURIComponent(shareUrl)
     const encodedText = encodeURIComponent(`${shareText} ${shareUrl}`)

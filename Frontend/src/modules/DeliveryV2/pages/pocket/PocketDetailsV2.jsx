@@ -35,7 +35,7 @@ export const PocketDetailsV2 = () => {
   const [orders, setOrders] = useState([]);
   const [paymentTransactions, setPaymentTransactions] = useState([]);
   const [bonusTransactions, setBonusTransactions] = useState([]);
-  const [summaryData, setSummaryData] = useState({ totalEarning: 0, totalBonus: 0, grandTotal: 0 });
+  const [summaryData, setSummaryData] = useState({ totalEarning: 0, totalTips: 0, totalBonus: 0, grandTotal: 0 });
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -62,6 +62,7 @@ export const PocketDetailsV2 = () => {
 
         setSummaryData({
           totalEarning,
+          totalTips: Number(summary.totalTips || 0),
           totalBonus,
           grandTotal,
         });
@@ -69,7 +70,7 @@ export const PocketDetailsV2 = () => {
         setOrders([]);
         setPaymentTransactions([]);
         setBonusTransactions([]);
-        setSummaryData({ totalEarning: 0, totalBonus: 0, grandTotal: 0 });
+        setSummaryData({ totalEarning: 0, totalTips: 0, totalBonus: 0, grandTotal: 0 });
       } finally {
         setLoading(false);
       }
@@ -84,6 +85,7 @@ export const PocketDetailsV2 = () => {
     bonusTransactions.forEach((b) => { totalBonus += b.amount || 0; });
     return {
       totalEarning: summaryData.totalEarning || totalEarning,
+      totalTips: summaryData.totalTips,
       totalBonus: summaryData.totalBonus || totalBonus,
       grandTotal: summaryData.grandTotal || (summaryData.totalEarning || totalEarning) + (summaryData.totalBonus || totalBonus),
     };
@@ -95,6 +97,9 @@ export const PocketDetailsV2 = () => {
     const order = orders.find(o => (o.orderId || o._id || o.id) === orderId);
     return order?.deliveryEarning || order?.earningAmount || order?.amount || 0;
   };
+
+  const getOrderTip = (orderId) =>
+    paymentTransactions.find(p => (p.orderId || p.metadata?.orderId) === orderId)?.tip || 0;
 
   const getOrderBonus = (orderId) => {
     const b = bonusTransactions.find(b => (b.orderId || b.metadata?.orderId) === orderId);
@@ -141,14 +146,18 @@ export const PocketDetailsV2 = () => {
                     <TrendingUp className="w-6 h-6 text-[#ff8100]" />
                  </div>
               </div>
-              <div className="grid grid-cols-2 gap-4">
-                 <div className="bg-white/5 p-4 rounded-2xl border border-white/5">
+              <div className="grid grid-cols-3 gap-2">
+                 <div className="bg-white/5 p-3 rounded-2xl border border-white/5">
                     <p className="text-[9px] font-bold text-gray-400 uppercase tracking-widest mb-1">Trip Earnings</p>
-                    <p className="text-lg font-black text-white">{formatCurrency(summary.totalEarning)}</p>
+                    <p className="text-base font-black text-white">{formatCurrency(summary.totalEarning - summary.totalTips)}</p>
                  </div>
-                 <div className="bg-white/5 p-4 rounded-2xl border border-white/5">
+                 <div className="bg-white/5 p-3 rounded-2xl border border-white/5">
+                    <p className="text-[9px] font-bold text-gray-400 uppercase tracking-widest mb-1">Customer Tips</p>
+                    <p className="text-base font-black text-pink-400">+{formatCurrency(summary.totalTips)}</p>
+                 </div>
+                 <div className="bg-white/5 p-3 rounded-2xl border border-white/5">
                     <p className="text-[9px] font-bold text-gray-400 uppercase tracking-widest mb-1">Weekly Bonus</p>
-                    <p className="text-lg font-black text-[#86bf24]">+{formatCurrency(summary.totalBonus)}</p>
+                    <p className="text-base font-black text-[#86bf24]">+{formatCurrency(summary.totalBonus)}</p>
                  </div>
               </div>
            </div>
@@ -172,6 +181,7 @@ export const PocketDetailsV2 = () => {
                 const oid = order.orderId || order._id || order.id;
                 const earning = getOrderEarning(oid);
                 const bonus = getOrderBonus(oid);
+                const tip = getOrderTip(oid);
                 return (
                   <motion.div 
                     initial={{ opacity: 0, y: 10 }}
@@ -197,6 +207,7 @@ export const PocketDetailsV2 = () => {
                     <div className="text-right">
                        <p className="text-base font-black text-gray-950 leading-none mb-1">{formatCurrency(earning + bonus)}</p>
                        <div className="flex items-center justify-end gap-1.5">
+                          {tip > 0 && <span className="text-[9px] font-bold text-pink-600 uppercase">Incl. {formatCurrency(tip)} tip</span>}
                           {bonus > 0 && <span className="text-[9px] font-bold text-[#86bf24] uppercase">+{formatCurrency(bonus)} BP</span>}
                           <div className={`px-2 py-0.5 rounded-md ${order.paymentMethod?.toLowerCase() === 'cod' ? 'bg-amber-50 text-amber-600 border border-amber-100' : 'bg-[#f3f9e8] text-[#86bf24] border border-[#e6f4cf]'} text-[8px] font-black uppercase`}>
                              {order.paymentMethod || 'Online'}

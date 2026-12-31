@@ -166,7 +166,13 @@ export const getDeliveryPartnerWalletEnhanced = async (deliveryPartnerId) => {
           orderStatus: "delivered",
         },
       },
-      { $group: { _id: null, total: { $sum: { $ifNull: ["$riderEarning", 0] } } } },
+      {
+        $group: {
+          _id: null,
+          total: { $sum: { $ifNull: ["$riderEarning", 0] } },
+          tips: { $sum: { $ifNull: ["$riderTip", 0] } },
+        },
+      },
     ]),
     QuickReturnRequest.countDocuments({
       deliveryPartnerId: partnerId,
@@ -247,6 +253,8 @@ export const getDeliveryPartnerWalletEnhanced = async (deliveryPartnerId) => {
     pendingWithdrawals,
     totalEarned: effectiveTotalEarnings,
     totalBonus: effectiveBonus,
+    // Shown separately; already included in totalEarned and pocketBalance.
+    totalTips: Number(totalEarningsAgg?.[0]?.tips) || 0,
     totalCashLimit,
     availableCashLimit: Math.max(0, totalCashLimit - cashInHand),
     deliveryWithdrawalLimit,

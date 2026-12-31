@@ -7,6 +7,7 @@ import {
   Store
 } from 'lucide-react';
 import { ActionSlider } from '@/modules/DeliveryV2/components/ui/ActionSlider';
+import { OrderIdBadge } from '@/modules/DeliveryV2/components/ui/OrderIdBadge';
 import { uploadAPI } from '@food/api';
 import { toast } from 'sonner';
 import { openCamera } from "@food/utils/imageUploadUtils";
@@ -282,6 +283,8 @@ export const PickupActionModal = ({
             </button>
           </div>
         </div>
+
+        <OrderIdBadge order={order} className="mb-2.5" />
 
         <div className="mb-2.5 space-y-1.5">
           {pickupStops.map((pickup, index) => {

@@ -15,6 +15,7 @@ import { PickupActionModal } from '@/modules/DeliveryV2/components/modals/Pickup
 import { DeliveryVerificationModal } from '@/modules/DeliveryV2/components/modals/DeliveryVerificationModal';
 import { OrderSummaryModal } from '@/modules/DeliveryV2/components/modals/OrderSummaryModal';
 import ActionSlider from '@/modules/DeliveryV2/components/ui/ActionSlider';
+import { OrderIdBadge } from '@/modules/DeliveryV2/components/ui/OrderIdBadge';
 
 // Sub Pages
 import PocketV2 from '@/modules/DeliveryV2/pages/PocketV2';
@@ -916,6 +917,8 @@ export default function DeliveryHomeV2({ tab = 'feed' }) {
                           </div>
                         </div>
 
+                        <OrderIdBadge order={activeOrder} className="mb-3" />
+
                         {/* Customer address, call and map */}
                         <div className="w-full flex items-start gap-2.5 rounded-xl border border-gray-100 bg-gray-50/80 p-2.5 mb-3 text-left">
                           <MapPin className="w-4 h-4 text-[#86bf24] shrink-0 mt-0.5" />
@@ -960,12 +963,15 @@ export default function DeliveryHomeV2({ tab = 'feed' }) {
                         <ActionSlider label="Slide to Arrive" successLabel="Arrived ✓" disabled={!isWithinRange} onConfirm={reachDrop} color="bg-[#86bf24]" size="compact" />
                       </div>
                     ) : (
+                      <div className="w-full max-w-md mx-auto space-y-2">
+                      <OrderIdBadge order={activeOrder} />
                       <button 
                         onClick={() => setShowVerification(true)} 
                         className="w-full max-w-md mx-auto bg-[#86bf24] hover:bg-[#86bf24] text-white shadow-xl shadow-[#86bf24]/30 rounded-xl py-3.5 font-bold text-xs tracking-wider transform transition-all active:scale-95 flex items-center justify-center gap-2"
                       >
                         <CheckCircle2 className="w-5 h-5" /> VERIFY & COMPLETE
                       </button>
+                      </div>
                     )}
                   </div>
                 )}
@@ -1024,6 +1030,9 @@ export default function DeliveryHomeV2({ tab = 'feed' }) {
               <div className="flex flex-col items-start gap-0.5">
                  <span className="text-[10px] font-bold uppercase tracking-widest text-gray-400">Order Action Pending</span>
                  <span className="text-xs font-bold uppercase tracking-wider">Tap to open delivery panel</span>
+                 {/^FOD-/i.test((incomingOrder || activeOrder)?.orderId || '') && (
+                   <span className="text-xs font-extrabold text-[#a8dc4a]">Order #{(incomingOrder || activeOrder).orderId}</span>
+                 )}
               </div>
               <div className="bg-orange-500 p-2 rounded-xl text-white">
                  <Plus className="w-5 h-5" />

@@ -61,7 +61,7 @@ import {
 } from "@food/utils/foodVariants"
 import fssaiLogo from "@food/assets/fssai.png"
 import ExpandableDescription from "@food/components/user/ExpandableDescription"
-import { preloadShareImage, shareWithImage } from "@food/utils/shareWithImage"
+import { getDishShareUrl, shareWithImage } from "@food/utils/shareWithImage"
 import { RestaurantDetailSkeleton } from "@food/components/ui/loading-skeletons"
 
 const debugLog = (...args) => {}
@@ -1513,25 +1513,17 @@ function RestaurantDetailsContent() {
     await shareOrOpenModal({
       title: restaurantName,
       text: `Check out ${restaurantName} on ${companyName}!`,
-      url: `${window.location.origin}/food/user/restaurants/${restaurantSlug}`,
+      url: `${window.location.origin}/food/user/restaurants/${encodeURIComponent(restaurantSlug)}`,
       imageUrl: restaurant?.profileImageUrl?.url || restaurant?.image || "",
     })
   }
 
-  useEffect(() => {
-    if (showItemDetail) preloadShareImage(selectedItem?.image)
-  }, [showItemDetail, selectedItem?.image])
-
   // Handle share click
   const handleShareClick = async (item) => {
-    const dishId = item.id || item._id
-    const restaurantSlug = restaurant?.slug || slug || ""
-
     await shareOrOpenModal({
       title: `${item.name} - ${restaurant?.name || ""}`,
       text: `Check out ${item.name} from ${restaurant?.name || "this restaurant"}!`,
-      url: `${window.location.origin}/food/user/restaurants/${restaurantSlug}?dish=${dishId}`,
-      imageUrl: item.image,
+      url: getDishShareUrl(item.id || item._id),
     })
   }
 

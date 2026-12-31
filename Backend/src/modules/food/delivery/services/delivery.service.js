@@ -558,6 +558,7 @@ export const getDeliveryPartnerEarnings = async (deliveryPartnerId, query = {}) 
                 $group: {
                     _id: null,
                     totalEarnings: { $sum: { $ifNull: ['$riderEarning', { $ifNull: ['$deliveryEarning', 0] }] } },
+                    totalTips: { $sum: { $ifNull: ['$riderTip', 0] } },
                     totalDistance: { $sum: { $ifNull: ['$deliveryDistance', { $ifNull: ['$distance', { $ifNull: ['$distanceKm', 2.5] }] }] } }
                 }
             }
@@ -597,6 +598,7 @@ export const getDeliveryPartnerEarnings = async (deliveryPartnerId, query = {}) 
 
     const summary = {
         totalEarnings,
+        totalTips: Number(agg?.[0]?.totalTips) || 0, // included in totalEarnings
         totalOrders: finalTotalOrders,
         totalDistance: Number(rawDistance.toFixed(1)),
         distance: `${rawDistance.toFixed(1)} km`,
@@ -938,6 +940,7 @@ export const getDeliveryPocketDetails = async (deliveryPartnerId, query = {}) =>
         _id: o._id,
         type: 'payment',
         amount: Number(o.riderEarning) || 0,
+        tip: Number(o.riderTip) || 0, // included in amount
         status: 'Completed',
         date: o?.deliveryState?.deliveredAt || o?.deliveredAt || o?.createdAt,
         createdAt: o?.deliveryState?.deliveredAt || o?.deliveredAt || o?.createdAt,
@@ -980,11 +983,12 @@ export const getDeliveryPocketDetails = async (deliveryPartnerId, query = {}) =>
     }));
 
     const totalEarning = allPaymentTransactions.reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+    const totalTips = paymentTransactions.reduce((sum, t) => sum + t.tip, 0);
     const totalBonus = bonusTransactions.reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
 
     return {
         week: { start: start.toISOString(), end: end.toISOString() },
-        summary: { totalEarning, totalBonus, grandTotal: totalEarning + totalBonus },
+        summary: { totalEarning, totalTips, totalBonus, grandTotal: totalEarning + totalBonus },
         trips,
         transactions: {
             payment: allPaymentTransactions,

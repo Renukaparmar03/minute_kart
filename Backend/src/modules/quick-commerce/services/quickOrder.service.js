@@ -205,7 +205,9 @@ export const updateSellerOrderStatus = async (sellerOrderId, sellerId, nextStatu
       {
         title: `Order Update: ${nextStatus.replace(/_/g, ' ')}`,
         body: `Your order #${parentOrder.orderId} from ${sellerOrder.items?.[0]?.name || 'the store'} is now ${nextStatus.replace(/_/g, ' ')}.`,
+        sound: nextStatus === 'confirmed',
         data: {
+          ...(nextStatus === 'confirmed' ? { orderSound: 'restaurant' } : {}),
           type: 'order_status_update',
           orderId: parentOrder.orderId,
           orderMongoId: parentOrder._id.toString(),
