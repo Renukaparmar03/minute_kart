@@ -17,21 +17,28 @@ async function toJpegFile(blob) {
   return jpeg ? new File([jpeg], "share.jpg", { type: "image/jpeg" }) : null
 }
 
+async function fetchImageFile(imageUrl) {
+  try {
+    // cache: "reload" avoids reusing the copy cached by <img>, which lacks CORS headers.
+    const response = await fetch(new URL(imageUrl, window.location.origin), { cache: "reload" })
+    return response.ok ? await toJpegFile(await response.blob()) : null
+  } catch {
+    return null
+  }
+}
+
 async function loadImageFile(imageUrl) {
   if (!imageUrl) return null
-  if (!imageFiles.has(imageUrl)) {
-    try {
-      // cache: "reload" avoids reusing the copy cached by <img>, which lacks CORS headers.
-      const response = await fetch(new URL(imageUrl, window.location.origin), { cache: "reload" })
-      if (!response.ok) return null
-      const file = await toJpegFile(await response.blob())
-      if (!file) return null
-      imageFiles.set(imageUrl, file)
-    } catch {
-      return null
-    }
-  }
-  return imageFiles.get(imageUrl)
+  if (!imageFiles.has(imageUrl)) imageFiles.set(imageUrl, fetchImageFile(imageUrl))
+  const file = await imageFiles.get(imageUrl)
+  if (!file) imageFiles.delete(imageUrl) // allow a retry
+  return file
+}
+
+/** Call before the share tap: browsers reject the share if the download outlasts the tap. */
+export function preloadShareImage(imageUrl) {
+  if (typeof navigator === "undefined" || !navigator.share || !navigator.canShare) return
+  loadImageFile(imageUrl)
 }
 
 /** Returns "shared", "cancelled" or "unsupported". `text` should not contain the url. */

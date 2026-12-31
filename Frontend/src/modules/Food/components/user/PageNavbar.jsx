@@ -14,6 +14,7 @@ export default function PageNavbar({
   zIndex = 20,
   showProfile = false,
   showLogo = true,
+  locationAlign = "center",
   onNavClick
 }) {
   const { location, loading, requestLocation } = useLocation()
@@ -979,6 +980,7 @@ export default function PageNavbar({
   const iconFill = textColor === "white" ? "white" : "black"
   const ringColor = textColor === "white" ? "ring-white/30" : "ring-gray-800/30"
 
+  const isLocationLeft = locationAlign === "left"
   const zIndexClass = zIndex === 50 ? "z-50" : "z-20"
 
   return (
@@ -1009,8 +1011,8 @@ export default function PageNavbar({
           </Link>
         )}
 
-        {/* Center: Location Selector (Centered) */}
-        <div className="flex-1 flex items-center justify-center min-w-0 absolute left-1/2 -translate-x-1/2">
+        {/* Location Selector: centered by default, left when locationAlign="left" */}
+        <div className={`flex-1 flex items-center min-w-0 ${isLocationLeft ? "justify-start" : "justify-center absolute left-1/2 -translate-x-1/2"}`}>
           <Button
             variant="ghost"
             onClick={handleLocationClick}
@@ -1022,7 +1024,7 @@ export default function PageNavbar({
                 Loading...
               </span>
             ) : (
-              <div className="flex flex-col items-center min-w-0">
+              <div className={`flex flex-col min-w-0 ${isLocationLeft ? "items-start" : "items-center"}`}>
                 <div className="flex items-center justify-center gap-1">
                   <span className={`text-sm sm:text-base md:text-lg font-bold ${textColorClass} truncate max-w-[140px] sm:max-w-[200px]`}>
                     {mainLocationName}
@@ -1030,7 +1032,7 @@ export default function PageNavbar({
                   <ChevronDown className={`h-3 w-3 sm:h-4 sm:w-4 ${textColorClass} flex-shrink-0`} strokeWidth={2.5} />
                 </div>
                 {locationSubText && (
-                  <span className={`text-[10px] sm:text-xs font-medium ${textColorClass}/80 truncate max-w-[140px] sm:max-w-[200px] text-center`}>
+                  <span className={`text-[10px] sm:text-xs font-medium ${textColorClass}/80 truncate max-w-[140px] sm:max-w-[200px] ${isLocationLeft ? "text-left" : "text-center"}`}>
                     {locationSubText}
                   </span>
                 )}

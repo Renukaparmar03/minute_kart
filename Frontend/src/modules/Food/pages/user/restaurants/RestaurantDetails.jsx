@@ -61,7 +61,7 @@ import {
 } from "@food/utils/foodVariants"
 import fssaiLogo from "@food/assets/fssai.png"
 import ExpandableDescription from "@food/components/user/ExpandableDescription"
-import { shareWithImage } from "@food/utils/shareWithImage"
+import { preloadShareImage, shareWithImage } from "@food/utils/shareWithImage"
 import { RestaurantDetailSkeleton } from "@food/components/ui/loading-skeletons"
 
 const debugLog = (...args) => {}
@@ -1518,6 +1518,10 @@ function RestaurantDetailsContent() {
     })
   }
 
+  useEffect(() => {
+    if (showItemDetail) preloadShareImage(selectedItem?.image)
+  }, [showItemDetail, selectedItem?.image])
+
   // Handle share click
   const handleShareClick = async (item) => {
     const dishId = item.id || item._id
@@ -2220,6 +2224,20 @@ function RestaurantDetailsContent() {
                   )}
                   <ChevronDown className="h-3 w-3" />
                 </Button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedMenuCategory("all")
+                    setFilters((prev) => ({ ...prev, vegNonVeg: null }))
+                  }}
+                  className={`flex items-center gap-2 whitespace-nowrap rounded-full border px-3 py-1.5 text-sm font-semibold transition-colors ${
+                    selectedMenuCategory === "all" && !filters.vegNonVeg
+                      ? "border-[#DC021B] bg-red-50 text-[#DC021B]"
+                      : "border-gray-300 bg-white text-gray-700"
+                  }`}
+                >
+                  All
+                </button>
                 <Button
                   variant="outline"
                   size="sm"
@@ -2260,17 +2278,6 @@ function RestaurantDetailsContent() {
 
               {menuCategories.length > 0 && (
                 <div className="flex items-center gap-2 w-max">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedMenuCategory("all")}
-                    className={`flex items-center gap-2 whitespace-nowrap rounded-full border px-3 py-1.5 text-sm font-semibold transition-colors ${
-                      selectedMenuCategory === "all"
-                        ? "border-[#DC021B] bg-red-50 text-[#DC021B]"
-                        : "border-gray-300 bg-white text-gray-700"
-                    }`}
-                  >
-                    All
-                  </button>
                   {menuCategories.map((category) => (
                     <button
                       key={category.id}
@@ -3397,7 +3404,14 @@ function RestaurantDetailsContent() {
                             }`}
                         />
                       </button>
-                      <button className="h-10 w-10 rounded-full border border-white dark:border-gray-800 bg-white/90 dark:bg-[#1a1a1a]/90 text-gray-600 dark:text-gray-300 hover:bg-white dark:hover:bg-[#2a2a2a] flex items-center justify-center transition-colors">
+                      <button
+                        type="button"
+                        aria-label="Share dish"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          handleShareClick(selectedItem)
+                        }}
+                        className="h-10 w-10 rounded-full border border-white dark:border-gray-800 bg-white/90 dark:bg-[#1a1a1a]/90 text-gray-600 dark:text-gray-300 hover:bg-white dark:hover:bg-[#2a2a2a] flex items-center justify-center transition-colors">
                         <Share2 className="h-5 w-5" />
                       </button>
                     </div>

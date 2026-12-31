@@ -9,7 +9,7 @@ import { Button } from "@food/components/ui/button"
 import { useLocationSelector } from "@food/components/user/UserLayout"
 import { useLocation } from "@food/hooks/useLocation"
 import { useZone } from "@food/hooks/useZone"
-import { shareWithImage } from "@food/utils/shareWithImage"
+import { preloadShareImage, shareWithImage } from "@food/utils/shareWithImage"
 import { useCart } from "@food/context/CartContext"
 import { useProfile } from "@food/context/ProfileContext"
 import PageNavbar from "@food/components/user/PageNavbar"
@@ -1023,6 +1023,10 @@ export default function Under250() {
     })
   }
 
+  useEffect(() => {
+    if (showItemDetail) preloadShareImage(selectedItem?.image)
+  }, [showItemDetail, selectedItem?.image])
+
   const handleShareItem = async (item) => {
     if (!item) return
 
@@ -1132,7 +1136,7 @@ export default function Under250() {
           }`}
       >
         <div className="relative z-50 pb-2" style={{ paddingTop: "1.5rem" }}>
-          <PageNavbar textColor={hasScrolledPastBanner ? "black" : "white"} zIndex={20} showProfile={false} showLogo={false} />
+          <PageNavbar textColor={hasScrolledPastBanner ? "black" : "white"} zIndex={20} showProfile={false} showLogo={false} locationAlign="left" />
         </div>
       </div>
 
