@@ -5,6 +5,7 @@ import { Button } from "@food/components/ui/button"
 import { useLocation } from "@food/hooks/useLocation"
 import { useCart } from "@food/context/CartContext"
 import { useLocationSelector } from "./UserLayout"
+import WalletBalanceBadge from "./WalletBalanceBadge"
 import { FaLocationDot } from "react-icons/fa6"
 import { getCachedSettings, loadBusinessSettings } from "@common/utils/businessSettings"
 
@@ -1043,7 +1044,7 @@ export default function PageNavbar({
 
         {/* Right: Actions (Wallet & Cart) */}
         <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0 ml-auto">
-          <Link to="/user/wallet">
+          <Link to="/user/wallet" className="relative">
             <Button
               variant="ghost"
               size="icon"
@@ -1051,9 +1052,10 @@ export default function PageNavbar({
               title="Wallet"
             >
               <div className={`h-full w-full rounded-full bg-gray-100 dark:bg-gray-800 flex items-center justify-center`}>
-                <Wallet className={`h-4 w-4 sm:h-5 sm:w-5 ${textColor === "white" ? "text-black dark:text-white" : "text-gray-900 dark:text-white"}`} strokeWidth={2} />
+                <Wallet className={`h-4 w-4 sm:h-5 sm:w-5 -translate-y-0.5 ${textColor === "white" ? "text-black dark:text-white" : "text-gray-900 dark:text-white"}`} strokeWidth={2} />
               </div>
             </Button>
+            <WalletBalanceBadge />
           </Link>
 
           <Link to="/cart">

@@ -12,6 +12,7 @@ import { FaLocationDot } from "react-icons/fa6"
 import { AnimatePresence, motion } from "framer-motion"
 import { useAuth } from "@core/context/AuthContext"
 import geminiWalletImage from "@/assets/wallet_1.png";
+import WalletBalanceBadge from "./WalletBalanceBadge";
 
 import { getCachedSettings, loadBusinessSettings } from "@common/utils/businessSettings"
 const debugLog = (...args) => {}
@@ -287,7 +288,7 @@ export default function DesktopNavbar({ showLogo = true, hideExtras = false }) {
                         {!hideExtras && (
                             <div className="flex items-center gap-2 lg:gap-3 flex-shrink-0">
                                 {/* Wallet Icon */}
-                            <Link to="/food/user/wallet">
+                            <Link to="/food/user/wallet" className="relative">
                                 <Button
                                     variant="ghost"
                                     className="h-12 w-12 lg:h-14 lg:w-14 rounded-full p-0 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
@@ -295,6 +296,7 @@ export default function DesktopNavbar({ showLogo = true, hideExtras = false }) {
                                 >
                                     <img src={geminiWalletImage} alt="Wallet" className="!h-7 !w-7 lg:!h-8 lg:!w-8 object-contain" />
                                 </Button>
+                                <WalletBalanceBadge className="!bottom-0 lg:text-[11px]" />
                             </Link>
 
                             {/* Cart Icon */}
