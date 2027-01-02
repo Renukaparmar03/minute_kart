@@ -1732,9 +1732,8 @@ export default function RestaurantOnboarding() {
                 location: { ...step1.location, area: e.target.value },
               })
             }
-            className="bg-gray-100 text-sm cursor-not-allowed"
+            className="bg-white text-sm"
             placeholder="Area / Sector / Locality*"
-            readOnly
           />
           <Input
             value={step1.location?.city || ""}
