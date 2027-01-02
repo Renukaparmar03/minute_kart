@@ -121,6 +121,8 @@ export default function UserRouter() {
           />
           <Route path="under-250" element={<Under250 />} />
           <Route path="categories" element={<Categories />} />
+          {/* "All" lists every category instead of restaurants */}
+          <Route path="category/all" element={<Navigate to="/food/user/categories" replace />} />
           <Route path="category/:category" element={<CategoryPage />} />
           <Route path="restaurants" element={<Restaurants />} />
           <Route path="restaurants/:slug" element={<RestaurantDetails />} />

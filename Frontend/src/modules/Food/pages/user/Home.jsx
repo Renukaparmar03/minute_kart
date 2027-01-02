@@ -1125,7 +1125,11 @@ export default function Home() {
                 <button
                   key={category.id || index}
                   type="button"
-                  onClick={() => setSelectedCategory(category.slug || category.name.toLowerCase().replace(/\s+/g, "-"))}
+                  onClick={() => {
+                    const categorySlug = category.slug || category.name.toLowerCase().replace(/\s+/g, "-");
+                    if (categorySlug.trim().toLowerCase() === "all") setSelectedCategory("all");
+                    else navigate(`/food/user/category/${encodeURIComponent(categorySlug)}`);
+                  }}
                   className={`flex-shrink-0 flex flex-col items-center gap-1 group w-[64px] pb-1 border-b-2 ${
                     selectedCategory === (category.slug || category.name.toLowerCase().replace(/\s+/g, "-"))
                       ? "border-[#DC021B]"

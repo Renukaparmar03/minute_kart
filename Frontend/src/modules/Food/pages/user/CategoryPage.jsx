@@ -577,7 +577,7 @@ export default function CategoryPage() {
     const fetchCategories = async () => {
       try {
         setLoadingCategories(true)
-        const response = await adminAPI.getPublicCategories({ limit: 10, ...(zoneId ? { zoneId } : {}) })
+        const response = await adminAPI.getPublicCategories(zoneId ? { zoneId } : {})
 
         if (isCancelled) return;
 
@@ -1289,7 +1289,18 @@ export default function CategoryPage() {
       return { ...r, isOffline: !availabilityStatus.isOpen }
     });
 
-    return applyFiltersAndSorting(filtered)
+    const rows = applyFiltersAndSorting(filtered)
+    if (!selectedCategory || selectedCategory === 'all') return rows
+
+    // Dishes are listed separately, so keep one card per restaurant (its first matching dish)
+    const seenRestaurants = new Set()
+    return rows.reduce((list, row) => {
+      const restaurantKey = row.restaurantId || slugify(row.name)
+      if (seenRestaurants.has(restaurantKey)) return list
+      seenRestaurants.add(restaurantKey)
+      list.push({ ...row, id: restaurantKey })
+      return list
+    }, [])
   }, [selectedCategory, activeFilters, deferredSearchQuery, restaurantsData, categoryKeywords, vegMode, approvedFoodsData, sortBy])
 
   const showRestaurantSkeleton = useDelayedLoading(
@@ -1302,7 +1313,7 @@ export default function CategoryPage() {
     setSelectedCategory(categorySlug)
     // Update URL to reflect category change
     if (categorySlug === 'all') {
-      navigate('/user/category/all')
+      navigate('/food/user/categories')
     } else {
       navigate(`/user/category/${categorySlug}`)
     }
@@ -1495,97 +1506,70 @@ export default function CategoryPage() {
       {/* Content */}
       <div className="px-4 sm:px-6 md:px-8 lg:px-10 xl:px-12 py-4 sm:py-6 md:py-8 lg:py-10 space-y-6 md:space-y-8 lg:space-y-10">
         <div className="max-w-7xl mx-auto">
-          {/* RECOMMENDED FOR YOU Section - Hide when "All" category is selected */}
-          {filteredRecommended.length > 0 && selectedCategory !== 'all' && (
-            <section>
+          {/* MATCHED DISHES Section - Hide when "All" category is selected */}
+          {filteredRecommended.length > 0 && isCategoryView && (
+            <section className="mb-8 md:mb-10">
               <h2 className="text-xs sm:text-sm md:text-base font-semibold text-gray-400 dark:text-gray-500 tracking-widest uppercase mb-4 md:mb-6">
-                RECOMMENDED FOR YOU
+                MATCHED DISHES
               </h2>
 
-              {/* Small Restaurant Cards - Grid - Show all dishes when category is selected */}
-              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 md:gap-4">
-                {(isCategoryView
-                  ? filteredRecommended
-                  : filteredRecommended.slice(0, 6)
-                ).map((restaurant) => {
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 md:gap-4">
+                {filteredRecommended.map((dish) => {
+                  const isVegDish = (dish.categoryDishFoodType || dish.categoryDish?.foodType) === "Veg"
+                  const dishImage = dish.categoryDishImage || dish.image
+                  const restaurantSlug = dish.name.toLowerCase().replace(/\s+/g, "-")
                   return (
                     <Link
-                      key={restaurant.id}
-                      to={restaurant.isOffline ? "#" : `/user/restaurants/${restaurant.name.toLowerCase().replace(/\s+/g, '-')}`}
-                      className={`block ${restaurant.isOffline ? 'cursor-default pointer-events-none' : ''}`}
-                      onClick={(e) => restaurant.isOffline && e.preventDefault()}
+                      key={dish.id}
+                      to={dish.isOffline ? "#" : `/food/user/restaurants/${restaurantSlug}?dish=${encodeURIComponent(dish.dishId)}`}
+                      className={`flex gap-3 p-2 rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-[#1a1a1a] shadow-sm hover:shadow-md transition-shadow ${dish.isOffline ? 'cursor-default pointer-events-none' : ''} ${shouldShowGrayscale || dish.isOffline ? 'grayscale opacity-75' : ''}`}
+                      onClick={(e) => dish.isOffline && e.preventDefault()}
                     >
-                      <div className={`group ${shouldShowGrayscale || restaurant.isOffline ? 'grayscale opacity-75' : ''}`}>
-                        {/* Image Container */}
-                        <div className="relative aspect-square rounded-xl md:rounded-2xl overflow-hidden mb-2">
-                          {/* Use category dish image if available, otherwise restaurant image */}
-                          {restaurant.categoryDishImage ? (
-                            <img
-                              src={restaurant.categoryDishImage}
-                              alt={restaurant.categoryDishName || restaurant.name}
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                              onError={(e) => {
-                                // Fallback to restaurant image if dish image fails
-                                if (restaurant.image) {
-                                  e.target.src = restaurant.image
-                                } else {
-                                  // Show emoji placeholder
-                                  e.target.style.display = 'none'
-                                  const placeholder = document.createElement('div')
-                                  placeholder.className = 'w-full h-full flex items-center justify-center bg-gray-100 dark:bg-gray-800 text-6xl'
-                                  placeholder.textContent = '???'
-                                  e.target.parentElement.appendChild(placeholder)
-                                }
-                              }}
-                            />
-                          ) : restaurant.image ? (
-                            <img
-                              src={restaurant.image}
-                              alt={restaurant.name}
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                              onError={(e) => {
-                                // Show emoji placeholder
-                                e.target.style.display = 'none'
-                                const placeholder = document.createElement('div')
-                                placeholder.className = 'w-full h-full flex items-center justify-center bg-gray-100 dark:bg-gray-800 text-6xl'
-                                placeholder.textContent = '???'
-                                e.target.parentElement.appendChild(placeholder)
-                              }}
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center bg-gray-100 dark:bg-gray-800 text-6xl">
-                              ???
-                            </div>
-                          )}
-
-                          {/* Offer Badge */}
-                          {restaurant.offer && (
-                            <div className="absolute top-1.5 left-1.5 bg-gradient-to-r from-[#DC021B] to-[#B30216] text-white text-[10px] md:text-xs font-semibold px-1.5 py-0.5 rounded shadow-sm">
-                              {restaurant.offer}
-                            </div>
-                          )}
-
-                          {/* Rating Badge (NOW ON IMAGE, bottom-left with white border) */}
-                          <div className="absolute bottom-0 left-0 bg-green-600 border-[4px] rounded-md border-white text-white text-[11px] md:text-xs font-bold px-1.5 py-0.5 flex items-center gap-0.5">
-                            {restaurant.rating}
-                            <Star className="h-2.5 w-2.5 md:h-3 md:w-3 fill-white" />
+                      <div className="relative w-24 h-24 flex-shrink-0 rounded-xl overflow-hidden bg-gray-100 dark:bg-gray-800">
+                        {dishImage ? (
+                          <img
+                            src={dishImage}
+                            alt={dish.categoryDishName || dish.name}
+                            loading="lazy"
+                            className="w-full h-full object-cover"
+                            onError={(e) => {
+                              e.target.style.display = 'none'
+                            }}
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center">
+                            <UtensilsCrossed className="h-7 w-7 text-gray-400" />
                           </div>
-                        </div>
+                        )}
+                        <span
+                          role="img"
+                          aria-label={isVegDish ? "Veg" : "Non-veg"}
+                          className="absolute top-1.5 left-1.5 h-4 w-4 rounded bg-white flex items-center justify-center shadow-sm"
+                        >
+                          <span className={`h-2.5 w-2.5 rounded-full ${isVegDish ? 'bg-green-600' : 'bg-red-600'}`} />
+                        </span>
+                      </div>
 
-                        <h3 className="font-semibold text-gray-900 dark:text-white text-xs md:text-sm line-clamp-1">
-                          {isCategoryView ? (restaurant.categoryDishName || restaurant.featuredDish || restaurant.name) : restaurant.name}
+                      <div className="flex-1 min-w-0 flex flex-col py-1 pr-1">
+                        <span className="self-start max-w-full truncate rounded-full bg-[#DC021B]/10 text-[#DC021B] text-[10px] font-bold uppercase tracking-wide px-2 py-0.5">
+                          {dish.name}
+                        </span>
+                        <h3 className="mt-1 text-sm md:text-base font-bold text-gray-900 dark:text-white line-clamp-2">
+                          {dish.categoryDishName || dish.name}
                         </h3>
-                        {isCategoryView && (
-                          <p className="text-[10px] md:text-xs text-gray-500 dark:text-gray-400 line-clamp-1">
-                            {restaurant.name}
-                          </p>
-                        )}
-                        {restaurant.deliveryTime && (
-                          <div className="flex items-center gap-1 text-gray-500 dark:text-gray-400 text-[10px] md:text-xs">
-                            <Clock className="h-2.5 w-2.5 md:h-3 md:w-3" />
-                            <span>{restaurant.deliveryTime}</span>
-                          </div>
-                        )}
+                        <div className="mt-auto pt-1 flex items-center justify-between gap-2">
+                          <span className="flex items-center gap-1 text-xs font-semibold text-gray-700 dark:text-gray-300">
+                            {dish.rating ? (
+                              <>
+                                <Star className="h-3 w-3 fill-[#DC021B] text-[#DC021B]" />
+                                {dish.rating}
+                              </>
+                            ) : null}
+                          </span>
+                          <span className="text-sm md:text-base font-bold text-gray-900 dark:text-white">
+                            ₹{Number(dish.categoryDishPrice || 0).toFixed(2)}
+                          </span>
+                        </div>
                       </div>
                     </Link>
                   )
@@ -1626,8 +1610,8 @@ export default function CategoryPage() {
                       }`}>
                       {/* Image Section */}
                       <div className="relative h-44 sm:h-52 md:h-60 lg:h-64 xl:h-72 w-full overflow-hidden rounded-t-md flex-shrink-0">
-                        {/* Use category dish image if available, otherwise restaurant image */}
-                        {restaurant.categoryDishImage ? (
+                        {/* Restaurant image first; fall back to the matching dish image */}
+                        {!restaurant.image && restaurant.categoryDishImage ? (
                           <img
                             src={restaurant.categoryDishImage}
                             alt={restaurant.categoryDishName || restaurant.name}
@@ -1667,12 +1651,10 @@ export default function CategoryPage() {
                         )}
 
                         {/* Category Dish Badge - Top Left (shows category dish if available, otherwise featured dish) */}
-                        {(isCategoryView ? restaurant.categoryDishPrice : (restaurant.categoryDishName || restaurant.featuredDish)) && (
+                        {(restaurant.categoryDishName || restaurant.featuredDish) && (
                           <div className="absolute top-3 left-3">
                             <div className="bg-gray-800/80 backdrop-blur-sm text-white px-3 py-1.5 rounded-lg text-xs sm:text-sm md:text-base font-medium">
-                              {isCategoryView
-                                ? `₹${restaurant.categoryDishPrice || restaurant.featuredPrice || 0}`
-                                : `${restaurant.categoryDishName || restaurant.featuredDish} • ₹${restaurant.categoryDishPrice || restaurant.featuredPrice}`}
+                              {`${restaurant.categoryDishName || restaurant.featuredDish} • ₹${restaurant.categoryDishPrice || restaurant.featuredPrice || 0}`}
                             </div>
                           </div>
                         )}
@@ -1705,13 +1687,8 @@ export default function CategoryPage() {
                         <div className="flex items-start justify-between gap-2 mb-2 lg:mb-3">
                           <div className="flex-1 min-w-0">
                             <h3 className="text-md md:text-xl lg:text-2xl font-bold text-gray-900 dark:text-white line-clamp-1 lg:line-clamp-2">
-                              {isCategoryView ? (restaurant.categoryDishName || restaurant.featuredDish || restaurant.name) : restaurant.name}
+                              {restaurant.name}
                             </h3>
-                            {isCategoryView && (
-                              <p className="mt-1 text-sm md:text-base text-gray-500 dark:text-gray-400 line-clamp-1">
-                                {restaurant.name}
-                              </p>
-                            )}
                           </div>
                           <div className="flex-shrink-0 bg-green-600 text-white px-2 md:px-3 lg:px-4 py-1 lg:py-1.5 rounded-lg flex items-center gap-1">
                             <span className="text-sm md:text-base lg:text-lg font-bold">{restaurant.rating}</span>

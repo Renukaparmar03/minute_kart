@@ -209,7 +209,7 @@ const CategoryRail = memo(({
             <button
               key={category.id || index}
               type="button"
-              onClick={() => setSelectedCategory(categorySlug)}
+              onClick={() => navigate(`/food/user/category/${encodeURIComponent(categorySlug)}`)}
               data-category-selected={isSelected ? "true" : "false"}
               className={`flex-shrink-0 flex flex-col items-center gap-2 group pb-1.5 transition-all outline-none border-b-2 ${
                 isSelected ? "border-[#DC021B]" : "border-transparent"
