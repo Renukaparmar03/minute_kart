@@ -1507,7 +1507,7 @@ export const listApprovedRestaurants = async (query = {}) => {
     const filter = { status: 'approved' };
     if (query.businessType === 'home_bakery') {
         filter.businessType = 'home_bakery';
-    } else {
+    } else if (query.businessType !== 'all') {
         filter.businessType = { $ne: 'home_bakery' };
     }
 

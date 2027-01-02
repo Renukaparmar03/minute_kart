@@ -313,7 +313,8 @@ export const useFoodHomeData = ({
     const requestSeq = ++restaurantsRequestSeqRef.current;
     try {
       setLoadingRestaurants(true);
-      const params = {};
+      // Home lists every outlet of the zone; the API leaves home bakeries out by default.
+      const params = { businessType: "all" };
       const lat = Number(location?.latitude);
       const lng = Number(location?.longitude);
       
