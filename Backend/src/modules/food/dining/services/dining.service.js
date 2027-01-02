@@ -6,6 +6,7 @@ import { FoodRestaurant } from '../../restaurant/models/restaurant.model.js';
 import { FoodDiningCategory } from '../models/diningCategory.model.js';
 import { FoodDiningRestaurant } from '../models/diningRestaurant.model.js';
 import { FoodZone } from '../../admin/models/zone.model.js';
+import { resolveCityFilter } from '../../../../utils/cityFilter.js';
 
 const slugify = (value) =>
     String(value || '')
@@ -734,8 +735,8 @@ export async function listDiningCategoriesPublic() {
 export async function listDiningRestaurantsPublic(query = {}) {
     const filter = { isEnabled: true };
     const categoryValue = String(query.category || '').trim();
-    const cityValue = String(query.city || '').trim();
     const zoneMatch = await buildRestaurantZoneMatch(query.zoneId);
+    const cityValue = resolveCityFilter(query.city, Boolean(zoneMatch)).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
     if (categoryValue) {
         const category = await FoodDiningCategory.findOne({

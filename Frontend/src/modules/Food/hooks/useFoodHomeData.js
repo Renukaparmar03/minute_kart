@@ -332,7 +332,15 @@ export const useFoodHomeData = ({
       if (filters.activeFilters?.has("rating-45-plus")) params.minRating = 4.5;
       else if (filters.activeFilters?.has("rating-4-plus")) params.minRating = 4.0;
       
-      const response = await restaurantAPI.getRestaurants(params);
+      let response;
+      try {
+        response = await restaurantAPI.getRestaurants(params);
+      } catch (err) {
+        // Retry once so a brief network failure doesn't show an empty list.
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        if (requestSeq !== restaurantsRequestSeqRef.current) return;
+        response = await restaurantAPI.getRestaurants(params);
+      }
       if (requestSeq !== restaurantsRequestSeqRef.current) return;
 
       if (response.data?.success && response.data?.data?.restaurants) {
@@ -376,7 +384,8 @@ export const useFoodHomeData = ({
         });
       }
     } catch (err) {
-      setRestaurantsData([]);
+      // An older failed request must not wipe the list loaded by a newer one.
+      if (requestSeq === restaurantsRequestSeqRef.current) setRestaurantsData([]);
     } finally {
       if (requestSeq === restaurantsRequestSeqRef.current) setLoadingRestaurants(false);
     }

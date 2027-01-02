@@ -1,4 +1,5 @@
 import { FoodRestaurant } from '../models/restaurant.model.js';
+import { resolveCityFilter } from '../../../../utils/cityFilter.js';
 import { FoodRestaurantOutletTimings } from '../models/outletTimings.model.js';
 import { uploadImageBuffer } from '../../../../services/cloudinary.service.js';
 import { ValidationError } from '../../../../core/auth/errors.js';
@@ -1514,8 +1515,14 @@ export const listApprovedRestaurants = async (query = {}) => {
         filter.customOrdersEnabled = true;
     }
 
-    if (query.city && String(query.city).trim()) {
-        const city = String(query.city).trim().slice(0, 80);
+    // Optional zone filter: zoneId, zone polygon, or zone name (when restaurant.zoneId is not set yet).
+    const zoneFilter = await buildZoneRestaurantFilter(query.zoneId);
+    if (zoneFilter) {
+        filter.$and = [...(filter.$and || []), zoneFilter];
+    }
+
+    const city = resolveCityFilter(query.city, Boolean(zoneFilter));
+    if (city) {
         const rx = { $regex: escapeRegex(city), $options: 'i' };
         filter.$and = [...(filter.$and || []), { $or: [{ 'location.city': rx }, { city: rx }] }];
     }
@@ -1563,12 +1570,6 @@ export const listApprovedRestaurants = async (query = {}) => {
                 { cuisines: { $in: [new RegExp(term, 'i')] } }
             ];
         }
-    }
-
-    // Optional zone polygon filter (when restaurant.zoneId is not set yet).
-    const zoneFilter = await buildZoneRestaurantFilter(query.zoneId);
-    if (zoneFilter) {
-        filter.$and = [...(filter.$and || []), zoneFilter];
     }
 
     const lat = toFiniteNumber(query.lat);

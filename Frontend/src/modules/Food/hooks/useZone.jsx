@@ -11,6 +11,26 @@ const ZONE_CACHE_TTL_MS = 30 * 1000
 const zoneCache = new Map() // key -> { ts, payload }
 const zoneInFlight = new Map() // key -> Promise<payload>
 
+// A single dropped request must not leave the user without a zone (and so without restaurants).
+const ZONE_RETRY_DELAYS_MS = [800, 2000]
+
+const fetchZone = async (lat, lng) => {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await zoneAPI.detectZone(lat, lng)
+      if (!response?.data?.success) {
+        throw new Error(response?.data?.message || 'Failed to detect zone')
+      }
+      return response.data.data
+    } catch (err) {
+      const status = err?.response?.status
+      const isClientError = status >= 400 && status < 500
+      if (isClientError || attempt >= ZONE_RETRY_DELAYS_MS.length) throw err
+      await new Promise((resolve) => setTimeout(resolve, ZONE_RETRY_DELAYS_MS[attempt]))
+    }
+  }
+}
+
 const roundCoord = (v, digits = 5) => {
   const n = Number(v)
   if (!Number.isFinite(n)) return null
@@ -54,9 +74,12 @@ export function useZone(location) {
   const [error, setError] = useState(null)
   const prevCoordsRef = useRef({ latitude: null, longitude: null })
   const debounceTimerRef = useRef(null)
+  const requestSeqRef = useRef(0)
 
   // Detect zone when location is available
   const detectZone = useCallback(async (lat, lng) => {
+    // Only the latest lookup may update state; a slow older one would restore the wrong zone.
+    const requestSeq = ++requestSeqRef.current
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
       setZoneStatus("OUT_OF_SERVICE");
       setZoneId(null);
@@ -80,25 +103,19 @@ export function useZone(location) {
 
       const promise = (() => {
         if (key && zoneInFlight.has(key)) return zoneInFlight.get(key)
-        const p = zoneAPI
-          .detectZone(lat, lng)
-          .then((response) => {
-            if (!response?.data?.success) {
-              throw new Error(response?.data?.message || 'Failed to detect zone')
-            }
-            return response.data.data
-          })
-          .finally(() => {
-            if (key) zoneInFlight.delete(key)
-          })
+        const p = fetchZone(lat, lng).finally(() => {
+          if (key) zoneInFlight.delete(key)
+        })
         if (key) zoneInFlight.set(key, p)
         return p
       })()
 
       const data = await promise
       if (key) zoneCache.set(key, { ts: now, payload: data })
+      if (requestSeq !== requestSeqRef.current) return
       applyZonePayload(data, { setZoneId, setZone, setZoneStatus })
     } catch (err) {
+      if (requestSeq !== requestSeqRef.current) return
       debugError("Error detecting zone:", err);
       setError(
         err.response?.data?.message || err.message || "Failed to detect zone",
@@ -118,7 +135,7 @@ export function useZone(location) {
         setZone(null);
       }
     } finally {
-      setLoading(false);
+      if (requestSeq === requestSeqRef.current) setLoading(false);
     }
   }, []);
 
@@ -138,11 +155,13 @@ export function useZone(location) {
     if (Number.isFinite(lat) && Number.isFinite(lng)) {
       // Only detect zone if coordinates changed significantly
       if (coordsChanged) {
-        prevCoordsRef.current = { latitude: lat, longitude: lng }
         if (debounceTimerRef.current) {
           clearTimeout(debounceTimerRef.current)
         }
         debounceTimerRef.current = setTimeout(() => {
+          // Record the coords only once detection really starts. Recording them earlier meant a
+          // tiny GPS change during the debounce cancelled detection and never restarted it.
+          prevCoordsRef.current = { latitude: lat, longitude: lng }
           detectZone(lat, lng)
         }, 350)
       }

@@ -1618,8 +1618,14 @@ export const publicGetOnce = (url, config = {}) => {
   );
 };
 
-const getPublicRestaurantsOnce = (params = {}, config = {}) => {
-  const { noCache, ...axiosConfig } = config || {};
+const PLACEHOLDER_CITIES = new Set([
+  "current location",
+  "unknown city",
+  "select location",
+]);
+
+/** Use the saved zone when none is given, and never let an unreliable city name hide restaurants. */
+const normalizeRestaurantAreaParams = (params) => {
   const normalizedParams = { ...(params || {}) };
   if (!normalizedParams.zoneId && typeof window !== "undefined") {
     const storedZoneId = window.localStorage?.getItem("userZoneId");
@@ -1627,6 +1633,17 @@ const getPublicRestaurantsOnce = (params = {}, config = {}) => {
       normalizedParams.zoneId = storedZoneId;
     }
   }
+  const city = String(normalizedParams.city || "").trim().toLowerCase();
+  // The zone already defines the area; the geocoded city can differ on every lookup.
+  if (normalizedParams.zoneId || PLACEHOLDER_CITIES.has(city)) {
+    delete normalizedParams.city;
+  }
+  return normalizedParams;
+};
+
+const getPublicRestaurantsOnce = (params = {}, config = {}) => {
+  const { noCache, ...axiosConfig } = config || {};
+  const normalizedParams = normalizeRestaurantAreaParams(params);
   if (noCache) {
     return apiClient.get("/food/restaurant/restaurants", {
       params: { limit: 1000, ...normalizedParams },
@@ -2695,15 +2712,8 @@ export const diningAPI = {
   getCategories: (params = {}) =>
     apiClient.get("/food/dining/categories/public", { params }),
   getRestaurants: (params = {}) => {
-    const normalizedParams = { ...(params || {}) };
-    if (!normalizedParams.zoneId && typeof window !== "undefined") {
-      const storedZoneId = window.localStorage?.getItem("userZoneId");
-      if (storedZoneId) {
-        normalizedParams.zoneId = storedZoneId;
-      }
-    }
     return apiClient.get("/food/dining/restaurants/public", {
-      params: normalizedParams,
+      params: normalizeRestaurantAreaParams(params),
     });
   },
   getHeroBanners: () => apiClient.get("/food/hero-banners/dining/public"),
