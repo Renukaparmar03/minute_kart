@@ -255,6 +255,8 @@ export default function Cart() {
     }
   })
   const [showRestaurantNoteInput, setShowRestaurantNoteInput] = useState(() => {
+    // Only one panel is open at a time, so the two notes cannot be mixed up
+    if (showNoteInput) return false
     try {
       if (typeof window === "undefined") return false
       const raw = window.localStorage.getItem(CART_RESTAURANT_NOTE_STORAGE_KEY)
@@ -2471,6 +2473,7 @@ export default function Cart() {
                 {/* Delivery Note Input */}
                 <div className={`transition-all duration-300 ease-in-out overflow-hidden ${showNoteInput ? 'max-h-64 opacity-100' : 'max-h-0 opacity-0'}`}>
                   <div className="p-4 bg-gray-50/50 dark:bg-[#0a0a0a]/50">
+                    <p className="mb-2 text-xs font-semibold text-gray-700 dark:text-gray-300">For delivery partner</p>
                     <textarea
                       value={note}
                       onChange={(e) => setNote(e.target.value)}
@@ -2480,7 +2483,7 @@ export default function Cart() {
                     />
                     <div className="mt-2 flex items-center justify-between gap-3">
                       <p className="text-[11px] text-gray-500 dark:text-gray-400">
-                        This note will be saved with the order.
+                        This note will be sent to the delivery partner.
                       </p>
                       <span className="text-[11px] text-gray-400 dark:text-gray-500 whitespace-nowrap">
                         {note.length}/240
@@ -2492,6 +2495,7 @@ export default function Cart() {
                 {/* Restaurant Note Input */}
                 <div className={`transition-all duration-300 ease-in-out overflow-hidden ${showRestaurantNoteInput ? 'max-h-64 opacity-100' : 'max-h-0 opacity-0'}`}>
                   <div className="p-4 bg-gray-50/50 dark:bg-[#0a0a0a]/50">
+                    <p className="mb-2 text-xs font-semibold text-gray-700 dark:text-gray-300">For restaurant</p>
                     <textarea
                       value={restaurantNote}
                       onChange={(e) => setRestaurantNote(e.target.value)}

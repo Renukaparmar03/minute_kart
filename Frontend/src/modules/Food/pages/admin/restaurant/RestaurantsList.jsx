@@ -1460,9 +1460,7 @@ export default function RestaurantsList() {
 
         // Remove from local state on success
         setRestaurants(prevRestaurants =>
-          prevRestaurants.filter(r =>
-            r.id !== restaurant.id && r._id !== restaurant._id
-          )
+          prevRestaurants.filter(r => String(r._id || r.id) !== String(restaurantId))
         )
 
         // Close dialog
@@ -3118,7 +3116,7 @@ export default function RestaurantsList() {
               </div>
 
               <p className="text-sm text-slate-700 mb-6">
-                Are you sure you want to delete this restaurant? This action cannot be undone and will permanently remove all restaurant data, including orders, menu items, and settings.
+                Are you sure you want to delete this restaurant? This action cannot be undone and will permanently remove the restaurant, its menu items, offers, and settings. Past orders and payment records will be kept.
               </p>
 
               <div className="flex items-center gap-3">

@@ -4,15 +4,13 @@ import { ArrowDownUp, Utensils } from "lucide-react";
 import { CategoryChipRowSkeleton } from "@food/components/ui/loading-skeletons";
 import OptimizedImage from "@food/components/OptimizedImage";
 import { FOOD_VEG_COLOR } from "@food/constants/theme";
-import allIcon from "@/assets/c0a633fa42582f2a3752d4341dcfa5a2-removebg-preview.png";
 
 const CategoryRail = memo(({ 
   displayCategories, 
   showCategorySkeleton,
   navigate,
   backendOrigin = "",
-  selectedCategory = "all",
-  setSelectedCategory
+  selectedCategory = "all"
 }) => {
   const categoryScrollRef = useRef(null);
 
@@ -34,10 +32,6 @@ const CategoryRail = memo(({
     return () => clearTimeout(timer);
   }, [selectedCategory, displayCategories]);
 
-  const dbAllCategory = displayCategories?.find(
-    (cat) => cat.name?.trim().toLowerCase() === "all" || cat.slug?.trim().toLowerCase() === "all"
-  );
-
   const filteredCategories = displayCategories?.filter(
     (cat) => cat.name?.trim().toLowerCase() !== "all" && cat.slug?.trim().toLowerCase() !== "all"
   ) || [];
@@ -51,9 +45,6 @@ const CategoryRail = memo(({
       ? `${cleanOrigin}${cleanRaw.startsWith("/") ? cleanRaw : `/${cleanRaw}`}`
       : cleanRaw;
   };
-
-  const allIconToUse = dbAllCategory?.image ? resolveCatImage(dbAllCategory.image) : allIcon;
-  const allNameToUse = dbAllCategory?.name || "All";
 
   return (
     <section className="px-4 py-4 space-y-4">
@@ -177,29 +168,6 @@ const CategoryRail = memo(({
           </div>
           <span className="text-xs font-semibold text-gray-600 dark:text-gray-300">Offers</span>
         </div>
-
-        {/* All section */}
-        <button
-          type="button"
-          onClick={() => setSelectedCategory("all")}
-          data-category-selected={selectedCategory === "all" ? "true" : "false"}
-          className={`flex-shrink-0 flex flex-col items-center gap-2 group pb-1.5 transition-all outline-none border-b-2 ${
-            selectedCategory === "all" ? "border-[#DC021B]" : "border-transparent"
-          }`}
-        >
-          <div className="w-[58px] h-[58px] sm:w-[68px] sm:h-[68px] transition-transform group-hover:scale-110 flex items-center justify-center">
-            <img
-              src={allIconToUse}
-              alt={allNameToUse}
-              className="w-full h-full object-contain"
-            />
-          </div>
-          <span className={`text-xs font-semibold truncate w-full text-center transition-colors ${
-            selectedCategory === "all" ? "text-[#DC021B] dark:text-[#DC021B]" : "text-gray-600 dark:text-gray-300"
-          }`}>
-            {allNameToUse}
-          </span>
-        </button>
 
         {!showCategorySkeleton && filteredCategories.map((category, index) => {
           const categorySlug = category.slug || category.name.toLowerCase().replace(/\s+/g, "-");

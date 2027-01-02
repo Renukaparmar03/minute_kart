@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { User, MapPin, FastForward, Clock, Phone, ChefHat, ChevronDown } from 'lucide-react';
+import { User, MapPin, FastForward, Clock, Phone, ChefHat, ChevronDown, MessageSquare } from 'lucide-react';
 import { ActionSlider } from '@/modules/DeliveryV2/components/ui/ActionSlider';
 import { OrderIdBadge } from '@/modules/DeliveryV2/components/ui/OrderIdBadge';
 import { useDeliveryStore } from '@/modules/DeliveryV2/store/useDeliveryStore';
@@ -142,6 +142,8 @@ export const NewOrderModal = ({ order, onAccept, onReject, onMinimize }) => {
         )}`
       : null;
 
+  const deliveryNote = isReturnPickup ? '' : String(order.note || '').trim();
+
   const pickupStops = isReturnPickup
     ? [
         {
@@ -254,6 +256,17 @@ export const NewOrderModal = ({ order, onAccept, onReject, onMinimize }) => {
               </div>
             </div>
           </div>
+
+          {/* Customer's instruction for the rider */}
+          {deliveryNote && (
+            <div className="bg-orange-50 border border-orange-100 rounded-xl p-3 flex gap-3 items-start">
+              <MessageSquare className="w-4 h-4 text-orange-500 shrink-0 mt-0.5" />
+              <div className="min-w-0 flex-1">
+                <p className="text-[9px] font-bold text-orange-600 uppercase tracking-widest mb-0.5">Delivery Instruction</p>
+                <p className="text-sm font-bold text-gray-900 leading-snug break-words">{deliveryNote}</p>
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-3">
              <div className="p-3 bg-gray-50 rounded-xl border border-gray-100 flex items-center gap-3">

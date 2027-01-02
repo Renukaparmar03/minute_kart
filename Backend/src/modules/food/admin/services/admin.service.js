@@ -50,6 +50,15 @@ import {
     serializeCategoryForResponse
 } from '../../shared/categoryWorkflow.js';
 import { invalidatePublicCategoriesCache } from '../../restaurant/services/restaurantCategory.service.js';
+import { FoodRestaurantOutletTimings } from '../../restaurant/models/outletTimings.model.js';
+import { FoodRestaurantMenu } from '../../restaurant/models/restaurantMenu.model.js';
+import { FoodDiningRestaurant } from '../../dining/models/diningRestaurant.model.js';
+import { FoodDiningCategory } from '../../dining/models/diningCategory.model.js';
+import { FoodPopularRestaurant } from '../../landing/models/popularRestaurant.model.js';
+import { FoodGourmetRestaurant } from '../../landing/models/gourmetRestaurant.model.js';
+import { FoodHeroBanner } from '../../landing/models/heroBanner.model.js';
+import { FoodLandingSettings } from '../../landing/models/landingSettings.model.js';
+import { invalidateCache } from '../../../../middleware/cache.js';
 import {
     extractRawFoodVariants,
     getFoodDisplayPrice,
@@ -2542,6 +2551,77 @@ export async function updateRestaurantStatus(id, body = {}) {
         },
         { new: true, runValidators: false }
     ).lean();
+}
+
+/**
+ * Permanently delete a restaurant with its catalog, settings and listings.
+ * Orders, transactions, wallet and withdrawals are kept as financial history.
+ */
+export async function deleteRestaurant(id) {
+    if (!id || !mongoose.Types.ObjectId.isValid(id)) return null;
+    const restaurantId = new mongoose.Types.ObjectId(String(id));
+
+    const session = await mongoose.startSession();
+    let deleted = null;
+    try {
+        await session.withTransaction(async () => {
+            deleted = await FoodRestaurant.findById(restaurantId).select('restaurantName').session(session).lean();
+            if (!deleted) return;
+
+            // Unaccepted orders older than a day are abandoned and must not block deletion
+            const staleBefore = new Date(Date.now() - 24 * 60 * 60 * 1000);
+            const activeOrders = await FoodOrder.countDocuments({
+                $and: [
+                    { $or: [{ restaurantId }, { 'pickupPoints.sourceId': String(restaurantId) }] },
+                    {
+                        $or: [
+                            { orderStatus: { $in: ['scheduled', 'confirmed', 'preparing', 'ready_for_pickup', 'picked_up'] } },
+                            { orderStatus: { $in: ['placed', 'created'] }, createdAt: { $gte: staleBefore } }
+                        ]
+                    }
+                ]
+            }).session(session);
+            if (activeOrders > 0) {
+                throw new ValidationError(`Cannot delete: this restaurant has ${activeOrders} active order(s). Complete or cancel them first.`);
+            }
+
+            const pendingWithdrawals = await FoodRestaurantWithdrawal.countDocuments({ restaurantId, status: 'pending' }).session(session);
+            if (pendingWithdrawals > 0) {
+                throw new ValidationError('Cannot delete: this restaurant has a pending withdrawal request. Approve or reject it first.');
+            }
+
+            for (const Model of [
+                FoodItem,
+                FoodAddon,
+                FoodCategory,
+                FoodOffer,
+                FoodRestaurantMenu,
+                FoodRestaurantOutletTimings,
+                FoodRestaurantCommission,
+                FoodDiningRestaurant,
+                FoodPopularRestaurant,
+                FoodGourmetRestaurant
+            ]) {
+                await Model.deleteMany({ restaurantId }).session(session);
+            }
+
+            await FoodDiningCategory.updateMany({ restaurantIds: restaurantId }, { $pull: { restaurantIds: restaurantId } }).session(session);
+            await FoodHeroBanner.updateMany({ linkedRestaurantIds: restaurantId }, { $pull: { linkedRestaurantIds: restaurantId } }).session(session);
+            await FoodLandingSettings.updateMany({ recommendedRestaurantIds: restaurantId }, { $pull: { recommendedRestaurantIds: restaurantId } }).session(session);
+            await FoodRefreshToken.deleteMany({ userId: restaurantId }).session(session);
+            await FoodRestaurant.deleteOne({ _id: restaurantId }).session(session);
+        });
+    } finally {
+        await session.endSession();
+    }
+    if (!deleted) return null;
+
+    invalidatePublicCategoriesCache();
+    await Promise.all(
+        ['restaurants', 'restaurant_detail', 'restaurant_menu', 'restaurant_timings', 'restaurant_addons', 'offers', 'categories', 'foods']
+            .map((prefix) => invalidateCache(`${prefix}:*`))
+    );
+    return { id: String(restaurantId), restaurantName: deleted.restaurantName };
 }
 
 export async function updateRestaurantLocation(id, body = {}) {

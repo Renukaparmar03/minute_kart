@@ -656,6 +656,7 @@ function buildDeliverySocketPayload(orderDoc, restaurantDoc = null) {
     customerPhone: order?.userId?.phone || order?.deliveryAddress?.phone || "",
     userName: order?.userId?.name || order?.customerName || "",
     userPhone: order?.userId?.phone || order?.deliveryAddress?.phone || "",
+    note: order?.note || "",
     riderEarning: order?.riderEarning || order?.pricing?.deliveryFee || 0,
     earnings: order?.riderEarning || order?.pricing?.deliveryFee || 0,
     deliveryFee: order?.pricing?.deliveryFee || 0,

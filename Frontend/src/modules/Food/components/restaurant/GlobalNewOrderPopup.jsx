@@ -249,7 +249,7 @@ export default function GlobalNewOrderPopup() {
               createdAt: orderToPopup.createdAt,
               scheduledAt: orderToPopup.scheduledAt,
               estimatedDeliveryTime: orderToPopup.estimatedDeliveryTime || 30,
-              note: orderToPopup.note || "",
+              restaurantNote: orderToPopup.restaurantNote || "",
               sendCutlery: orderToPopup.sendCutlery,
               paymentMethod:
                 orderToPopup.paymentMethod ||
@@ -732,13 +732,13 @@ export default function GlobalNewOrderPopup() {
         );
       }
 
-      // Notes
-      if (orderToPrint.note) {
+      // Restaurant instructions (the delivery note is only for the rider)
+      if (orderToPrint.restaurantNote) {
         yPos += 10;
         doc.setFont("helvetica", "bold");
-        doc.text("Note:", 20, yPos);
+        doc.text("Restaurant instructions:", 20, yPos);
         doc.setFont("helvetica", "normal");
-        const noteLines = doc.splitTextToSize(orderToPrint.note, 170);
+        const noteLines = doc.splitTextToSize(orderToPrint.restaurantNote, 170);
         doc.text(noteLines, 20, yPos + 7);
       }
 
@@ -994,19 +994,6 @@ export default function GlobalNewOrderPopup() {
                       </p>
                       <p className="text-sm font-medium text-orange-950">
                         {(popupOrder || newOrder)?.restaurantNote}
-                      </p>
-                    </div>
-                  )}
-
-                  {/* Delivery Note */}
-                  {(popupOrder || newOrder)?.note && (
-                    <div className="mb-4 bg-blue-50 p-3 rounded-lg border border-blue-200 shadow-sm">
-                      <p className="text-[11px] font-bold text-blue-800 mb-1 uppercase tracking-wider flex items-center gap-1">
-                        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
-                        Delivery Instruction (for Rider)
-                      </p>
-                      <p className="text-sm font-medium text-blue-950">
-                        {(popupOrder || newOrder)?.note}
                       </p>
                     </div>
                   )}

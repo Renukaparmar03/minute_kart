@@ -536,7 +536,20 @@ export default function DeliveryHomeV2({ tab = 'feed' }) {
     return () => clearInterval(pingInterval);
   }, [isOnline]);
 
-  useEffect(() => { if (newOrder) setIncomingOrder(newOrder); }, [newOrder]);
+  useEffect(() => {
+    if (!newOrder) return;
+    setIncomingOrder((prev) => {
+      // Push payloads only carry ids; don't let one replace the full order already on screen
+      if (Array.isArray(prev?.items) && !Array.isArray(newOrder.items)) {
+        const prevIds = [prev.orderId, prev.orderMongoId, prev._id].filter(Boolean).map(String);
+        const isSameOrder = [newOrder.orderId, newOrder.orderMongoId, newOrder._id]
+          .filter(Boolean)
+          .some((id) => prevIds.includes(String(id)));
+        if (isSameOrder) return prev;
+      }
+      return newOrder;
+    });
+  }, [newOrder]);
 
   useEffect(() => {
     if (activeOrder && incomingOrder) {
@@ -625,7 +638,7 @@ export default function DeliveryHomeV2({ tab = 'feed' }) {
                 nextIncomingOrder?.legId ||
                 '',
             ].filter(Boolean).join(':');
-            return prevKey === nextKey && prev ? prev : nextIncomingOrder;
+            return prevKey === nextKey && Array.isArray(prev?.items) ? prev : nextIncomingOrder;
           });
         }
       } catch (error) {
