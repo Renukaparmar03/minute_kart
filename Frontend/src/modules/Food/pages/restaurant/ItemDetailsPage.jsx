@@ -637,11 +637,13 @@ export default function ItemDetailsPage() {
       // Upload new images to Cloudinary
       const uploadedImageUrls = []
 
-      // Separate existing URLs (already uploaded) from new files (blob URLs)
+      // Separate already uploaded images from new local previews.
+      // Uploaded images can be relative paths ("/uploads/...") as well as absolute URLs.
       const existingImageUrls = images.filter(img =>
         typeof img === 'string' &&
-        (img.startsWith('http://') || img.startsWith('https://')) &&
-        !img.startsWith('blob:')
+        img.trim() !== '' &&
+        !img.startsWith('blob:') &&
+        !img.startsWith('data:')
       )
 
       debugLog('Images state:', images)
@@ -695,6 +697,12 @@ export default function ItemDetailsPage() {
         url.trim() !== '' &&
         self.indexOf(url) === index
       ).slice(0, 1)
+
+      // Never overwrite the saved image with an empty value
+      if (allImageUrls.length === 0) {
+        toast.error("Image could not be saved. Please select the image again.")
+        return
+      }
 
       // Debug: Log image URLs
       debugLog('=== IMAGE UPLOAD SUMMARY ===')

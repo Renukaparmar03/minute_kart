@@ -532,8 +532,9 @@ export default function HubMenu() {
       
       const existingImageUrls = addonImages.filter(img => 
         typeof img === 'string' && 
-        (img.startsWith('http://') || img.startsWith('https://')) && 
-        !img.startsWith('blob:')
+        img.trim() !== '' &&
+        !img.startsWith('blob:') &&
+        !img.startsWith('data:')
       )
       
       const filesToUpload = Array.from(addonImageFiles.values())
