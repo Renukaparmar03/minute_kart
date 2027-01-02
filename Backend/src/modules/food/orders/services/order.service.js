@@ -40,6 +40,12 @@ import { deductWalletBalance, refundWalletOrderPayment } from "../../user/servic
 import { priceOrderItems } from "./order-item-pricing.service.js";
 import { reserveQuickStock, releaseQuickStock } from "../../../quick-commerce/services/quickStock.service.js";
 import { checkDeliveryZone } from "./delivery-zone.service.js";
+import {
+  RIDER_ZONE_FIELDS,
+  filterOrdersInRiderZone,
+  filterRidersInSourceZone,
+  getDispatchSource,
+} from "./rider-zone.service.js";
 import * as foodTransactionService from './foodTransaction.service.js';
 import { isStatusAdvance } from './order.helpers.js';
 import { ONLINE_PAYMENT_METHODS, settleCancelledPayment } from './orderRefund.service.js';
@@ -1022,21 +1028,23 @@ async function notifySellerOrderCancelled(orderDoc, sellerOrders, reason) {
 
 
 async function listNearbyOnlineDeliveryPartners(
-  restaurantId,
-  { maxKm = 15, limit = 25 } = {},
+  sourceId,
+  { maxKm = 15, limit = 25, sourceType = "food" } = {},
 ) {
-  const restaurant = await FoodRestaurant.findById(restaurantId)
-    .select("location")
+  const restaurant =
+    sourceType === "quick"
+      ? await Seller.findById(sourceId).select("location shopInfo").lean()
+      : await FoodRestaurant.findById(sourceId).select("location zoneId").lean();
+  const online = await FoodDeliveryPartner.find({
+    status: "approved",
+    availabilityStatus: "online",
+  })
+    .select(`_id ${RIDER_ZONE_FIELDS}`)
     .lean();
+  const inZone = await filterRidersInSourceZone(online, restaurant, sourceType);
   if (!restaurant?.location?.coordinates?.length) {
-    // Fallback: if restaurant location is missing, notify any online approved partners.
-    const partners = await FoodDeliveryPartner.find({
-      status: "approved",
-      availabilityStatus: "online",
-    })
-      .select("_id")
-      .limit(Math.max(1, limit))
-      .lean();
+    // Fallback: if the pickup location is missing, notify any online approved partners of its zone.
+    const partners = inZone.slice(0, Math.max(1, limit));
     return {
       restaurant: null,
       partners: partners.map((p) => ({ partnerId: p._id, distanceKm: null })),
@@ -1044,14 +1052,7 @@ async function listNearbyOnlineDeliveryPartners(
   }
 
   const [rLng, rLat] = restaurant.location.coordinates;
-  const partners = await FoodDeliveryPartner.find({
-    status: "approved",
-    availabilityStatus: "online",
-    lastLat: { $exists: true, $ne: null },
-    lastLng: { $exists: true, $ne: null },
-  })
-    .select("_id lastLat lastLng")
-    .lean();
+  const partners = inZone.filter((p) => p.lastLat != null && p.lastLng != null);
 
   console.log(
     `[DEBUG] listNearby: Restaurant [${rLat}, ${rLng}] found ${partners.length} online approved partners with GPS`,
@@ -1067,15 +1068,9 @@ async function listNearbyOnlineDeliveryPartners(
   scored.sort((a, b) => a.distanceKm - b.distanceKm);
   const picked = scored.slice(0, Math.max(1, limit));
 
-  // Fallback: if no one has GPS yet, still notify online partners (common right after login).
+  // Fallback: if no one has GPS yet, still notify online partners of the zone (common right after login).
   if (picked.length === 0) {
-    const anyOnline = await FoodDeliveryPartner.find({
-      status: "approved",
-      availabilityStatus: "online",
-    })
-      .select("_id")
-      .limit(Math.max(1, limit))
-      .lean();
+    const anyOnline = inZone.slice(0, Math.max(1, limit));
     return {
       restaurant,
       partners: anyOnline.map((p) => ({ partnerId: p._id, distanceKm: null })),
@@ -2801,12 +2796,18 @@ export async function listOrdersAvailableDelivery(deliveryPartnerId, query) {
 
   await populateQuickOrderSellers(orders);
 
+  const isMarketplaceOrder = (order) =>
+    order?.dispatch?.status === "unassigned" &&
+    ["confirmed", "preparing", "ready_for_pickup"].includes(order?.orderStatus);
+  const rider = await FoodDeliveryPartner.findById(partnerObjectId).select(RIDER_ZONE_FIELDS).lean();
+  // Open orders are shown only to riders of the pickup's zone; the rider's own orders always stay.
+  const openInZone = new Set(
+    await filterOrdersInRiderZone(orders.filter(isMarketplaceOrder), rider),
+  );
+
   const docs = [];
   for (const order of orders) {
-    const isMarketplaceOrder =
-      order?.dispatch?.status === "unassigned" &&
-      ["confirmed", "preparing", "ready_for_pickup"].includes(order?.orderStatus);
-    if (isMarketplaceOrder || isOrderAssignedToDeliveryPartner(order, deliveryPartnerId)) {
+    if (openInZone.has(order) || isOrderAssignedToDeliveryPartner(order, deliveryPartnerId)) {
       docs.push(buildDeliveryOrderView(order, deliveryPartnerId));
     }
   }
@@ -4227,14 +4228,20 @@ export function startUnassignedOrdersBroadcasterLoop() {
       for (const order of unassignedOrders) {
         if (order.dispatch?.deliveryPartnerId) continue;
 
-        const restaurant = await FoodRestaurant.findById(order.restaurantId)
-          .select('restaurantName location addressLine1 area city state')
-          .lean();
-        const payload = buildDeliverySocketPayload(order, restaurant);
+        const { sourceType, sourceId } = getDispatchSource(order);
+        const source = sourceType === 'quick'
+          ? await Seller.findById(sourceId).select('shopName name phone location').lean()
+          : await FoodRestaurant.findById(sourceId)
+              .select('restaurantName location addressLine1 area city state')
+              .lean();
+        const payload = {
+          ...buildDeliverySocketPayload(order, source),
+          ...(sourceType === 'quick' && { restaurantName: source?.shopName || source?.name || 'Quick Commerce Seller' }),
+        };
 
         const { partners } = await listNearbyOnlineDeliveryPartners(
-          order.restaurantId,
-          { maxKm: 25, limit: 30 }
+          sourceId,
+          { maxKm: 25, limit: 30, sourceType }
         );
 
         for (const p of partners) {

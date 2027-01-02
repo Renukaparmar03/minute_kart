@@ -31,6 +31,10 @@ import {
   haversineKm,
   notifyOwnerSafely,
 } from "../../../food/orders/services/order.helpers.js";
+import {
+  RIDER_ZONE_FIELDS,
+  filterRidersInSourceZone,
+} from "../../../food/orders/services/rider-zone.service.js";
 import { getSellerCommissionSnapshot } from "../../admin/services/commission.service.js";
 import * as quickOrderService from "../../services/quickOrder.service.js";
 import {
@@ -289,9 +293,9 @@ const backfillSellerOrdersFromParentOrders = async (sellerId) => {
 
 const listNearbyOnlineDeliveryPartnersByCoords = async (
   origin,
-  { maxKm = 15, limit = 10 } = {},
+  { maxKm = 15, limit = 10, seller = null } = {},
 ) => {
-  const onlinePartners = await FoodDeliveryPartner.find({
+  const online = await FoodDeliveryPartner.find({
     availabilityStatus: "online",
     status: {
       $in:
@@ -300,8 +304,9 @@ const listNearbyOnlineDeliveryPartnersByCoords = async (
           : ["approved", "pending"],
     },
   })
-    .select("_id name phone lastLat lastLng lastLocationAt")
+    .select(`_id name phone lastLocationAt ${RIDER_ZONE_FIELDS}`)
     .lean();
+  const onlinePartners = await filterRidersInSourceZone(online, seller, "quick");
 
   if (!origin || !Number.isFinite(origin.lat) || !Number.isFinite(origin.lng)) {
     return onlinePartners.slice(0, Math.max(1, limit)).map((partner) => ({
@@ -1895,7 +1900,7 @@ export const resendSellerOrderDispatchController = async (req, res) => {
     }
 
     const seller = await Seller.findById(sellerId)
-      .select("shopName name phone location")
+      .select("shopName name phone location shopInfo")
       .lean();
     const origin =
       quickOrderService.getSellerLocation(seller) ||
@@ -1906,6 +1911,7 @@ export const resendSellerOrderDispatchController = async (req, res) => {
       {
         maxKm: 15,
         limit: 15,
+        seller,
       },
     );
 

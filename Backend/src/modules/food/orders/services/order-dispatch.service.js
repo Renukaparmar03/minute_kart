@@ -18,6 +18,7 @@ import {
   notifyOwnerSafely,
   notifyOwnersSafely,
 } from "./order.helpers.js";
+import { filterRidersInSourceZone, RIDER_ZONE_FIELDS } from "./rider-zone.service.js";
 
 async function listNearbyOnlineDeliveryPartners(
   sourceId,
@@ -34,26 +35,29 @@ async function listNearbyOnlineDeliveryPartners(
   }
 
   if (!source?.location?.coordinates?.length) {
-    const partners = await FoodDeliveryPartner.find({
+    const online = await FoodDeliveryPartner.find({
       status: "approved",
       availabilityStatus: "online",
     })
-      .select("_id status name")
-      .limit(Math.max(1, limit))
+      .select(`_id status name ${RIDER_ZONE_FIELDS}`)
       .lean();
+    const partners = await filterRidersInSourceZone(online, source, sourceType);
 
     return {
       source,
-      partners: partners.map((p) => ({ partnerId: p._id, distanceKm: null })),
+      partners: partners
+        .slice(0, Math.max(1, limit))
+        .map((p) => ({ partnerId: p._id, distanceKm: null })),
     };
   }
 
   const [rLng, rLat] = source.location.coordinates;
-  const allOnline = await FoodDeliveryPartner.find({
+  const online = await FoodDeliveryPartner.find({
     availabilityStatus: "online",
   })
-    .select("_id status lastLat lastLng lastLocationAt name")
+    .select(`_id status lastLocationAt name ${RIDER_ZONE_FIELDS}`)
     .lean();
+  const allOnline = await filterRidersInSourceZone(online, source, sourceType);
 
   const scored = [];
   const allowedStatuses =
@@ -83,13 +87,9 @@ async function listNearbyOnlineDeliveryPartners(
   const picked = scored.slice(0, Math.max(1, limit));
 
   if (picked.length === 0) {
-    const anyOnline = await FoodDeliveryPartner.find({
-      status: { $in: allowedStatuses },
-      availabilityStatus: "online",
-    })
-      .select("_id status name")
-      .limit(Math.max(1, limit))
-      .lean();
+    const anyOnline = allOnline
+      .filter((p) => allowedStatuses.includes(p.status))
+      .slice(0, Math.max(1, limit));
 
     return {
       source,

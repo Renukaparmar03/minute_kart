@@ -5,6 +5,7 @@ import { returnStatuses } from '../../../constants/returnStatuses.js';
 import { QuickOrder } from '../models/order.model.js';
 import { Seller } from '../seller/models/seller.model.js';
 import { haversineKm } from '../../food/orders/services/order.helpers.js';
+import { filterRidersInSourceZone } from '../../food/orders/services/rider-zone.service.js';
 import { notifyOwnersSafely } from '../../../core/notifications/firebase.service.js';
 
 /**
@@ -68,11 +69,13 @@ export const broadcastReturnPickup = async (returnId) => {
   // We ignore those who already rejected it.
   const rejectedIds = returnReq.rejectedByDeliveryPartners || [];
   
-  const availablePartners = await FoodDeliveryPartner.find({
+  const onlinePartners = await FoodDeliveryPartner.find({
     status: 'approved',
     availabilityStatus: 'online',
     _id: { $nin: rejectedIds }
   }).lean();
+  const seller = await Seller.findById(returnReq.sellerId).select('location shopInfo').lean();
+  const availablePartners = await filterRidersInSourceZone(onlinePartners, seller, 'quick');
 
   if (availablePartners.length === 0) {
     console.warn('No delivery partners available for return pickup broadcast');
