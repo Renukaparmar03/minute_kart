@@ -96,96 +96,6 @@ export default function Orders() {
     return status || 'confirmed'
   }
 
-  // Auto-show rating popup when order is delivered (only once per order)
-  useEffect(() => {
-    if (orders.length === 0 || ratingModal.open) {
-      return
-    }
-
-    debugLog('?? Checking for delivered orders to show rating popup...', {
-      totalOrders: orders.length,
-      shownRatingForOrders: Array.from(shownRatingForOrders)
-    })
-
-    // Find delivered orders that haven't been rated and haven't shown popup yet
-    const deliveredOrders = orders.filter(order => {
-      // Check originalStatus first (from backend), then fallback to transformed status
-      const originalStatus = order.originalStatus || order.status || ''
-      const transformedStatus = order.status || ''
-
-      // Check if order is delivered - check both original and transformed status
-      const isDelivered =
-        originalStatus === 'delivered' ||
-        originalStatus === 'completed' ||
-        originalStatus.toLowerCase() === 'delivered' ||
-        originalStatus.toLowerCase() === 'completed' ||
-        transformedStatus === 'delivered' ||
-        transformedStatus === 'completed' ||
-        transformedStatus.toLowerCase() === 'delivered' ||
-        transformedStatus.toLowerCase() === 'completed'
-
-      const hasRestaurantRating = Number.isFinite(Number(order.restaurantRating))
-      const hasDeliveryPartner = !!(order.deliveryPartnerId || order.deliveryPartnerName)
-      const hasDeliveryRating = Number.isFinite(Number(order.deliveryPartnerRating))
-      const hasRating = hasRestaurantRating && (!hasDeliveryPartner || hasDeliveryRating)
-
-      const orderId = order.id || order._id || order.mongoId
-      const hasShownPopup = shownRatingForOrders.has(orderId)
-
-      // Also check if order has deliveredAt timestamp (indicates it was delivered)
-      const hasDeliveredAt = order.deliveredAt !== null && order.deliveredAt !== undefined
-
-      const shouldShow = (isDelivered || hasDeliveredAt) && !hasRating && !hasShownPopup
-
-      debugLog(`?? Order ${orderId}:`, {
-        originalStatus,
-        transformedStatus,
-        isDelivered,
-        hasDeliveredAt,
-        hasRating,
-        restaurantRating: order.restaurantRating,
-        deliveryPartnerRating: order.deliveryPartnerRating,
-        hasShownPopup,
-        shouldShow
-      })
-
-      return shouldShow
-    })
-
-    debugLog('? Found delivered orders needing rating:', deliveredOrders.length)
-
-    // Show popup for the first delivered order that needs rating
-    if (deliveredOrders.length > 0) {
-      const orderToRate = deliveredOrders[0]
-      const orderId = orderToRate.id || orderToRate._id || orderToRate.mongoId
-
-      debugLog('?? Showing rating popup for order:', {
-        orderId,
-        restaurant: orderToRate.restaurant,
-        status: orderToRate.status
-      })
-
-      // Mark as shown to prevent multiple popups (before showing to prevent race conditions)
-      setShownRatingForOrders(prev => new Set([...prev, orderId]))
-
-      // Small delay to ensure smooth UX
-      setTimeout(() => {
-        debugLog('? Opening rating modal for order:', {
-          orderId: orderId,
-          restaurant: orderToRate.restaurant,
-          status: orderToRate.status,
-          originalStatus: orderToRate.originalStatus
-        })
-        setRatingModal({ open: true, order: orderToRate })
-        setSelectedRestaurantRating(null)
-        setSelectedDeliveryRating(null)
-        setRestaurantFeedbackText("")
-        setDeliveryFeedbackText("")
-      }, 800) // Show after 0.8 seconds
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orders, shownRatingForOrders, ratingModal.open])
-
   // Fetch orders from backend API
   useEffect(() => {
     const FETCH_LIMIT = 100
@@ -996,13 +906,23 @@ Order again from this restaurant in the ${companyName} app.`
                       </div>
                     )}
                   </div>
-                  <div className="flex items-center ml-4">
-                    <Link to={`/food/user/orders/${order.id}`}>
-                      <button className="text-xs text-[#DC021B] font-medium hover:text-[#B30216] flex items-center gap-1">
-                        View Details
-                        <ChevronRight className="w-4 h-4" />
-                      </button>
+                  <div className="flex flex-col items-end gap-2 ml-4 shrink-0">
+                    <Link
+                      to={`/food/user/orders/${order.id}/details`}
+                      className="text-xs text-[#DC021B] font-medium hover:text-[#B30216] flex items-center gap-1"
+                    >
+                      View Details
+                      <ChevronRight className="w-4 h-4" />
                     </Link>
+                    {!isDelivered && !isCancelled && !isRestaurantCancelled && !paymentFailed && (
+                      <Link
+                        to={`/food/user/orders/${order.id}`}
+                        className="text-xs text-[#DC021B] font-medium hover:text-[#B30216] flex items-center gap-1"
+                      >
+                        Track Order
+                        <ChevronRight className="w-4 h-4" />
+                      </Link>
+                    )}
                   </div>
                 </div>
 
@@ -1096,9 +1016,9 @@ Order again from this restaurant in the ${companyName} app.`
       </div>
 
       {/* Rating & Feedback Modal */}
-      {false && ratingModal.open && ratingModal.order && (
+      {ratingModal.open && ratingModal.order && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm px-4 animate-in fade-in duration-200">
-          <div className="w-full max-w-md rounded-3xl bg-white shadow-2xl overflow-hidden animate-in zoom-in-95 duration-300">
+          <div className="w-full max-w-md max-h-[90vh] rounded-3xl bg-white shadow-2xl overflow-y-auto animate-in zoom-in-95 duration-300">
             {/* Header with gradient */}
             <div className="bg-gradient-to-r from-[#DC021B] to-[#B30216] px-6 py-5">
               <div className="flex items-center justify-between mb-2">
